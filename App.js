@@ -116,6 +116,18 @@ async function playNoWait(ahap) {
   return Haptics.playAHAPAsync(ahap);
 }
 
+// 聞き取り開始の合図(2026-11-19): 「ピッ」(listen_cue.wav, 0.12秒・1320Hz)と短い振動を同時に鳴らす。
+// 到着の goal.wav とは別の音にして、聞き分けられるようにする
+function playListenCue() {
+  return playNoWait({
+    Pattern: [
+      { Event: { Time: 0, EventType: "AudioCustom", EventWaveformPath: "listen_cue.wav", EventParameters: [{ ParameterID: "AudioVolume", ParameterValue: 1.0 }] } },
+      { Event: transient(0, 1.0, 1.0) },
+      { Event: continuous(0.01, 0.1, 1.0, 0.8) },
+    ],
+  }).catch(() => {});
+}
+
 // 方向パターン設計（先行研究ベース）
 // 上下: メタファー（intensity漸増/漸減 + sharpness差）— Spence 2011, Rusconi et al. 2006
 // 左右: Tactonリズム（短-長 / 長-短）— Brown, Brewster & Purchase 2005
@@ -558,7 +570,11 @@ export default function App() {
   useSpeechRecognitionEvent("start", () => {
     // 音声認識が実際に開始したタイミングで合図(振動+通知音)と表示を確実に切り替える(2026-07-14)
     setConfirmListening(true);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    // Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);  // 旧(〜2026-11-18)
+    // 2026-11-19(本番実験の直し候補C1): 本番では聞き取りの始まりが分からず、話し始めが切れたり空になったりした。
+    // 旧の合図は振動だけで、しかも録音中はiOSが振動を止めるため届いていなかった可能性が高い。
+    // 「ピッ」という音と振動を同時に鳴らす(録音中の振動はパッチで許可: patches/expo-speech-recognition)
+    playListenCue();
     // 何も話さなかったとき・話し続けるときの上限(2026-11-12)
     clearListenTimers();
     listenLimitTimerRef.current = setTimeout(() => ExpoSpeechRecognitionModule.stop(), CONFIRM_MAX_LISTEN_MS);

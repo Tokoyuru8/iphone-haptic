@@ -2,7 +2,7 @@ diff --git a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
 index c474f80..b8ef47e 100644
 --- a/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
 +++ b/node_modules/expo-speech-recognition/ios/ExpoSpeechRecognizer.swift
-@@ -621,6 +621,14 @@ actor ExpoSpeechRecognizer: ObservableObject {
+@@ -621,6 +621,20 @@ actor ExpoSpeechRecognizer: ObservableObject {
      }
  
      try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
@@ -13,6 +13,12 @@ index c474f80..b8ef47e 100644
 +    // availableInputsからbuiltInMicを明示的に選び、有線接続時も本体マイクを優先させる。
 +    if let builtInMic = audioSession.availableInputs?.first(where: { $0.portType == .builtInMic }) {
 +      try? audioSession.setPreferredInput(builtInMic)
++    }
++
++    // 聞き取り開始の合図(2026-11-19): iOSは録音中、既定で振動(Core Haptics)を止める。
++    // 聞き取りが始まった瞬間に振動と音で合図するため、録音中も振動を許可する(iOS 13以降)
++    if #available(iOS 13.0, *) {
++      try? audioSession.setAllowHapticsAndSystemSoundsDuringRecording(true)
 +    }
    }
  
