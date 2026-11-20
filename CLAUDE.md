@@ -1,0 +1,17 @@
+# iphone-haptic（研究の iPhone アプリ）
+
+このアプリを直すときは、必ずこの流れで進める（2026-11-20 レオの希望）。
+
+1. 直す（中身はほぼ App.js。ネイティブの直しは patches/、音は assets/*.wav）
+   - 新しい wav を足したら `.github/workflows/build-ios.yml` の「Create IPA」に cp を足す
+2. 試し用のブランチでビルドを確かめたいときは `gh workflow run build-ios.yml --ref <ブランチ>`
+3. main に push すると GitHub Actions が署名なしの IPA を作る
+4. **ビルドが通ったら Claude が IPA をダウンロードして置く**（レオに GitHub から落としてもらわない）
+   - `gh run download <ビルドの番号> -n iphonehaptic-ipa -D C:\Users\tokoyuru\Downloads\iphonehaptic-ipa`
+   - 置く名前は `iphonehaptic.ipa`。同じものを `iphonehaptic_<コミット>.ipa` でも残す。前の版は `iphonehaptic_<そのコミット>.ipa` に名前を変えて残す
+   - 中に wav が入っているかを確かめてから伝える
+5. レオは Sideloadly で入れるだけ（入れ方をレオに聞かない）
+   - 無料 Apple ID の署名なので7日で切れる。実験の前日に入れ直す
+
+詳しい手順とトラブル（-80046 など）は early_work の `.secretary/work/research/notes/iphone-haptic-resign-manual.md`。
+Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）。
