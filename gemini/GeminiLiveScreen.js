@@ -1026,6 +1026,7 @@ JSON だけで答えてください:
 
     const audio = new LiveAudio();
     audioRef.current = audio;
+    audio.onRoute = (m) => addLog("log", m);
 
     const SessionClass = provider === "openai" ? OpenAISession : LiveSession;
     const session = new SessionClass(
@@ -1128,6 +1129,8 @@ JSON だけで答えてください:
           if (yAppOnlyRef.current && !yListenRef.current && !session.setAutoRespond) return;
           // Live の声が鳴っているあいだは送らない(Live の声を利用者の話しかけと取り違えないため)
           if (yAppOnlyRef.current && audioRef.current?.playingUntil?.() > Date.now()) return;
+          // 12/9 未明 案A: 本体スピーカーのときは、Live の声が鳴っているあいだ送らない(全部の画面・条件で。イヤホンなら止めない)
+          if (audio.micBlockedBySpeaker()) return;
           session.sendAudio(b64, mime);
         },
         (err) => addLog("error", `マイク: ${err}`),

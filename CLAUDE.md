@@ -41,6 +41,7 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
   - Y（12/8 夜 作り直し、レオ「中間審査と最後の最後まで一緒に」・案1）: `thesis/yNav.js` に navigation_fixing.py 346ec21 の run_auto_logic・run_final_check・main の読み上げ／振動の決まりをそのまま移した。画像認識は返事が来たらすぐ次を撮って送る（4秒で打ち切り）。聞き方・モード1の真ん中半分・最終確認の真ん中も中間審査と同じ。Live は商品を聞いて select_product を呼ぶのと、質問に答えるだけ（ChatGPT にはアプリが言った案内を返事なしで会話に足す）。「この棚です」のあとは Live の聞き取りで「はい」を待つ。深度がないので距離の判定はなく、到着は「真ん中のまま10秒」
   - Y（12/8 深夜 レオ「B＋C 軽い版」）: 到着まではアプリが案内し、Live は黙る。ただし ChatGPT のときは案内中もマイクを送り（自動の返事なし）、利用者が話しかけたらアプリの声と振動を止め、そのときの写真と今の案内を添えて Live に答えさせ、Live の声が鳴り終わったら案内に戻る（yAskLive。Gemini は対象外）。斜めは、案内の写真に選ばれなかった1枚を5秒に1回別の呼び出しで見て、2回続けて斜めならアプリが決まった言い方で言う（ySlant。Z と同じ棚板の高さの比）。「到着しました」のあとは Live だけ
   - Y（12/9 未明 レオ）: 画面の文字起こしは字を間違える（「上」→「飢え」）が Live 本体は正しく聞けていたので、「はい」待ちは文字起こしに READY_WORDS がなければ Live 本体に会話の外で聞き直させる（openaiSession.judgeUtterance、文字だけで YES/NO、3秒で諦める）。案内中の話しかけは、質問でなければ Live が何も言わずに終える（yQuestionText）
+- 音の設定は普通の再生モード（エコー消しなし。通話モードは音量が下がり Bluetooth が悪い音になるため）。本体スピーカーから鳴っているときだけ、Live の声が鳴っているあいだ（＋0.4秒）マイクを送らない（liveAudio.micBlockedBySpeaker、出力先は getDevicesInfo と routeChange で調べる）。12/9 未明 レオ: イヤホンなしだと Live が自分の声に返事をし続けた。イヤホンなら今までどおり割り込める
 - 開始から約5秒でアプリが Live に「お探しの商品はありますか？」と聞かせる（`thesis/thesisConfig.js` の ASK_TARGET_*）
 - 位置推定のモデルは画面で選ぶ（自動で測る画面と同じ5つ）。12/9 に自動で測る画面で速さを測ってから決める
 - 1回分は `pending/thesisX_…` / `thesisZ_…` に書き、停止したら PC に送る。log.tsv の kind: event_auto / event_manual / select / locate

@@ -121,6 +121,32 @@ export class LiveAudio {
     this.queue = null;
     this.gain = null;
     this.recorder = null;
+    // 12/9 未明 レオ(案A): 本体スピーカーから鳴っているときは、Live の声が鳴り終わるまでマイクを送らない
+    // (エコー消しのない普通の再生モードなので、スピーカーだと Live が自分の声に返事をし続けた。イヤホンなら今までどおり)
+    this.onSpeaker = true; // 分かるまではスピーカーとみなす(止める側に倒す)
+    this.outputs = "";
+    this.routeSub = null;
+    this.onRoute = null; // 出力先が分かったとき・変わったときに呼ぶ(ログ用)
+  }
+
+  // 今の出力先を調べる(Speaker / Receiver なら本体のスピーカー)
+  async refreshRoute() {
+    try {
+      const info = await AudioManager.getDevicesInfo();
+      const outs = info?.currentOutputs || [];
+      const names = outs.map((o) => `${o.category}:${o.name}`).join(",");
+      this.onSpeaker = outs.length === 0 || outs.some((o) => /Speaker|Receiver/i.test(o.category || ""));
+      if (names !== this.outputs && this.onRoute) this.onRoute(`出力先 ${names || "(不明)"} → ${this.onSpeaker ? "スピーカー: Live が話すあいだマイクを止める" : "イヤホン: マイクは止めない"}`);
+      this.outputs = names;
+    } catch (e) {
+      this.onSpeaker = true;
+      if (this.onRoute) this.onRoute(`出力先を調べられない(スピーカーとみなす): ${e?.message || e}`);
+    }
+  }
+
+  // マイクの音を送らないほうがよいか(スピーカーで Live の声が鳴っているあいだ＋残響ぶん0.4秒)
+  micBlockedBySpeaker(now = Date.now()) {
+    return this.onSpeaker && now < (this.playEnd || 0) + 400;
   }
 
   // onChunk(base64, mimeType) がマイクの音 100ms ごとに呼ばれる
@@ -131,6 +157,10 @@ export class LiveAudio {
     if (perm !== "Granted") throw new Error(`マイクの許可がない (${perm})`);
     setLiveAudioSession();
     await AudioManager.setAudioSessionActivity(true);
+    await this.refreshRoute();
+    try {
+      this.routeSub = AudioManager.addSystemEventListener("routeChange", () => { this.refreshRoute(); });
+    } catch (_) {}
 
     this.ctx = new AudioContext();
     // 音量を上げる(1.0 がそのまま)。キュー → gain → スピーカー/イヤホン
@@ -204,6 +234,8 @@ export class LiveAudio {
   }
 
   async stop() {
+    try { this.routeSub?.remove(); } catch (_) {}
+    this.routeSub = null;
     try {
       if (this.recorder) {
         this.recorder.clearOnAudioReady();
