@@ -110,3 +110,60 @@ export function shelfRelation(cur, target) {
   const d = b.idx - a.idx;
   return d > 0 ? `目的の棚は右へ${d}つ先` : `目的の棚は左へ${-d}つ先`;
 }
+
+// --- Y(中間審査の案内)で使う。speech-rec の shelf_id_utils.py / navigation_fixing.py と同じ作り(2026-12-08 夜) ---
+
+// 商品名の正規化(アクセントを外す・小文字・記号を空白に)。shelf_id_utils.normalize_name と同じ
+export function normalizeName(s) {
+  return String(s || "")
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// 2つの商品名の単語の重なり(F1、0〜1)。shelf_id_utils.fuzzy_score と同じ
+export function fuzzyScore(a, b) {
+  const ta = new Set(normalizeName(a).split(" ").filter(Boolean));
+  const tb = new Set(normalizeName(b).split(" ").filter(Boolean));
+  if (!ta.size || !tb.size) return 0;
+  let inter = 0;
+  for (const t of ta) if (tb.has(t)) inter += 1;
+  return (2 * inter) / (ta.size + tb.size);
+}
+
+const DISTINCT_NAMES = [...new Set(PRODUCTS.map((p) => p.name))];
+
+// 近い順に k 件。[{ name, score }]
+export function fuzzyTop(raw, k = 5) {
+  return DISTINCT_NAMES.map((n) => ({ name: n, score: fuzzyScore(raw, n) }))
+    .sort((x, y) => y.score - x.score)
+    .slice(0, k);
+}
+
+// 一番近い名前。threshold 未満なら name は null。shelf_id_utils.fuzzy_match_product と同じ
+export function fuzzyMatch(raw, threshold = 0.5) {
+  let best = null;
+  let bestScore = 0;
+  for (const n of DISTINCT_NAMES) {
+    const s = fuzzyScore(raw, n);
+    if (s > bestScore) {
+      best = n;
+      bestScore = s;
+    }
+  }
+  return { name: bestScore >= threshold ? best : null, score: bestScore };
+}
+
+// 同じ棚・同じ段で、その商品が置いてある列の一覧(最終確認で使う)
+export function positionsOf(name, shelf, row) {
+  return PRODUCTS.filter((p) => p.name === name && p.shelf === shelf && p.row === row).map((p) => p.pos);
+}
+
+// 画像認識に渡す商品リスト。navigation_fixing.get_detailed_shelf_context と同じ書き方・並び(棚の大きい順、段・列の小さい順)
+export function shelfContextText() {
+  const rows = [...PRODUCTS].sort((a, b) => b.shelf - a.shelf || a.row - b.row || a.pos - b.pos);
+  return "【商品リスト】\n" + rows.map((p) => `- [Shelf: ${p.shelf}] [Row: ${p.row}] (Pos: ${p.pos}) : ${p.name}\n`).join("");
+}

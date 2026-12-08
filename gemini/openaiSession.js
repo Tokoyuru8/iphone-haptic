@@ -235,6 +235,14 @@ export class OpenAISession {
     return ok;
   }
 
+  // 返事をさせずに、知らせを会話に足すだけ(Y: アプリが言った案内の記録。2026-12-08 夜)
+  sendContext(text) {
+    return this.sendJson({
+      type: "conversation.item.create",
+      item: { type: "message", role: "system", content: [{ type: "input_text", text }] },
+    });
+  }
+
   close() {
     this.closedByUser = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);

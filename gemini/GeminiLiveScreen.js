@@ -24,12 +24,19 @@ import {
   STAGES, ASK_TARGET_AFTER_MS, ASK_TARGET_TEXT, LOCATE_EVERY_N_FRAMES,
   SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction, USES_LOCATOR,
 } from "../thesis/thesisConfig";
-import { findByExactName, neighborsOf, shelfRelation, hintToward, hintText } from "../thesis/storeDb";
+import { findByExactName, neighborsOf, shelfRelation, hintToward, hintText, fuzzyMatch, fuzzyTop, shelfContextText } from "../thesis/storeDb";
 import { LOCATOR_MODELS, locate } from "../thesis/locator";
+// 旧(12/8 夜の最初の Y): thesis/yGuide.js の mode1Guidance / mode2Guidance / Y_HANDOFF_TO_APP / yHandoffToLive
+// 12/8 夜 作り直し(レオ「中間審査と最後の最後まで一緒に」、案1): thesis/yNav.js
 import {
-  MODE2_AFTER_MS, SHELF_CONFIRM_N, LEVEL_TO_GAP_MS, REPEAT_MS, REPEAT_TEXTS,
-  mode1Guidance, mode2Guidance, Y_HANDOFF_TO_APP, yHandoffToLive, shelfToShelf,
-} from "../thesis/yGuide";
+  YNav, buildYPrompt, NAV_SHELF, NAV_PICK, STALE_MS, ERROR_PAUSE_MS, CHECK_DELAY_MS, MODE1_CENTER_RATIO, CHECK_CENTER,
+  LEVEL_TO_GAP_MS, READY_WORDS, READY_ASK_TIMEOUT_MS, READY_REASK_TEXT, GOAL_TEXT, speakAllowed,
+} from "../thesis/yNav";
+import { Y_SELECT_RESULT, yContextText } from "../thesis/thesisConfig";
+// Z の知らせに添える「中間審査の案内なら…」には、前の Y の言い方をそのまま使う
+import { mode1Guidance, shelfToShelf } from "../thesis/yGuide";
+import { askOpenAI, askGemini } from "../bench/visionClients";
+import { OPENAI_VISION_URL } from "../bench/visionConfig";
 
 // Z の自動の知らせ: 同じ種類を続けて送らない間隔
 const SHELF_EVENT_COOLDOWN_MS = 8000;
@@ -74,7 +81,17 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   // Y: 段階(select → mode1 → mode2wait → mode2 → live)、読み上げ中か(読み上げ中はマイクの音を Live に送らない)、振動のループ
   const yRef = useRef({});
   const ttsBusyRef = useRef(false);
+  const ttsCountRef = useRef(0);
   const vibLoopRef = useRef(null);
+  // Y(12/8 夜 作り直し): 中間審査の案内の状態、画像認識の送り方、振動・読み上げの最後の状態、「はい」待ち
+  const yNavRef = useRef(null);
+  const yTickRef = useRef(null);
+  const yReqRef = useRef({});
+  const yActRef = useRef({});
+  const ySndRef = useRef({});
+  const readyWaitRef = useRef(null);
+  const yLogKeyRef = useRef("");
+  const lastLiveFrameAtRef = useRef(0);
   const [apiKey, setApiKey] = useState(null);
   const [keyInput, setKeyInput] = useState("");
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -173,12 +190,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     pushLine(`[目的] ${p.name}(棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目)`);
     const nb = neighborsOf(p).map((x) => x.name).join("、");
     if (stage === "Y") {
-      yRef.current = { phase: "mode1" };
-      addLog("y", "mode1 へ");
-      return {
-        result: `決定: ${p.name}。${Y_HANDOFF_TO_APP.replace("[システム] ", "")}`,
-        scheduling: "WHEN_IDLE",
-      };
+      // 旧(12/8 夜の最初の Y): yRef.current = { phase: "mode1" } にして、位置推定(Z と同じ)の結果で言い方を決めていた
+      yStartNav(p);
+      return { result: `決定: ${p.name}。${Y_SELECT_RESULT}`, scheduling: "WHEN_IDLE" };
     }
     return {
       result: `決定: ${p.name} は 棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目。${nb ? `隣は ${nb}。` : ""}`,
@@ -204,10 +218,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const v = r.vote;
       addLog("locate", `t=${tSec} ${r.ms}ms vote=${v ? `${v.shelf}:${v.votes}/${v.total}` : "-"} found=${r.targetFound} box=${JSON.stringify(r.targetBox)} side=${r.nearerSide} gaps=${JSON.stringify(r.gaps)} ratio=${r.slantRatio ? r.slantRatio.toFixed(2) : "-"} products=${r.products.join("|")}`);
       setLocInfo(`${v ? `棚${v.shelf}(${v.votes}/${v.total})` : "棚?"}　${r.targetFound ? "目的あり" : ""}　${r.nearerSide}　${r.ms}ms`);
-      if (stage === "Y") {
-        runY(r, tgt);
-        return;
-      }
+      // 旧(12/8 夜の最初の Y): if (stage === "Y") { runY(r, tgt); return; }
       const st = locStateRef.current;
       const now = Date.now();
       // 目的の商品が映った(= 目的の棚に着いている)。12/8 夜: 棚の多数決は目的の棚の近くでは商品が少なく決まらず、
@@ -270,19 +281,26 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   };
 
   // --- Y(中間審査の案内) ---
+  // アプリが言った案内を、返事させずに Live の会話に足す(質問に答えるときの参考。今は ChatGPT だけ)
+  const yContext = (text) => {
+    const s = sessionRef.current;
+    if (!s || !s.sendContext) return;
+    const ok = s.sendContext(yContextText(text));
+    if (ok) addLog("y_ctx", text);
+  };
   const yStopVib = () => {
     if (vibLoopRef.current) clearTimeout(vibLoopRef.current);
     vibLoopRef.current = null;
   };
   // 向きの振動を間隔をあけてくり返す(中間審査: iPhone 側で パターン→間隔→… を刻む)
-  const ySetVib = (dir, level) => {
+  // 旧(12/8 夜の最初の Y): 2つ目の引数は level(LEVEL_TO_GAP_MS で間隔に直していた)。今は間隔(ミリ秒)をそのまま
+  const ySetVib = (dir, gap) => {
     const y = yRef.current;
-    if (y.vibDir === dir && y.vibLevel === level) return;
+    if (y.vibDir === dir && y.vibGap === gap) return;
     y.vibDir = dir;
-    y.vibLevel = level;
+    y.vibGap = gap;
     yStopVib();
     if (!["UP", "DOWN", "LEFT", "RIGHT"].includes(dir) || !onVibrate) return;
-    const gap = LEVEL_TO_GAP_MS[level] || 1000;
     const tick = () => {
       if (!sessionRef.current) return;
       onVibrate(dir);
@@ -290,17 +308,21 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     };
     tick();
   };
-  // 決まった言い方を読み上げる(言い方が変わったとき。「前へ進んでください」は6秒ごとにくり返す)
+  // 決まった言い方を読み上げる。読み上げは順番待ちになるので、残りの数で「読み上げ中」を決める(読み上げ中はマイクを送らない)
+  // 旧(12/8 夜の最初の Y): ここで同じ文を弾き、「前へ進んでください」だけ6秒ごとに言い直していた。今は中間審査と同じく yTick が決める
   const ySpeak = (text) => {
-    const y = yRef.current;
-    const now = Date.now();
-    if (text === y.lastText && !(REPEAT_TEXTS.includes(text) && now - (y.lastTextAt || 0) > REPEAT_MS)) return;
-    y.lastText = text;
-    y.lastTextAt = now;
     addLog("y_say", text);
+    yContext(text);
     pushLine(`[アプリ] ${text}`);
+    ttsCountRef.current += 1;
     ttsBusyRef.current = true;
-    const done = () => { ttsBusyRef.current = false; };
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      ttsCountRef.current = Math.max(0, ttsCountRef.current - 1);
+      ttsBusyRef.current = ttsCountRef.current > 0;
+    };
     try {
       Speech.speak(text, { language: "ja-JP", onDone: done, onStopped: done, onError: done });
     } catch (e) {
@@ -308,55 +330,329 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       addLog("error", `読み上げ: ${e?.message}`);
     }
   };
-  const yToLive = (tgt) => {
-    yRef.current.phase = "live";
-    yStopVib();
-    addLog("y", "live へ");
-    sendEvent(yHandoffToLive(tgt), "auto");
+  // 旧(12/8 夜の最初の Y。中間審査の言い方だけを移していた。止まって・行き過ぎ・見失い・はい待ち・手元の案内・最終確認がなく、
+  // 位置推定は Live の写真3枚に1枚。レオ「前のシステムと最後の最後まで一緒にしてほしい」で作り直し)
+  // const yToLive = (tgt) => {
+  //   yRef.current.phase = "live";
+  //   yStopVib();
+  //   addLog("y", "live へ");
+  //   sendEvent(yHandoffToLive(tgt), "auto");
+  // };
+  // const runY = (r, tgt) => {
+  //   const y = yRef.current;
+  //   if (!tgt || !y.phase || y.phase === "select" || y.phase === "live" || y.phase === "mode2wait") return;
+  //   if (r.targetFound) {
+  //     yToLive(tgt);
+  //     return;
+  //   }
+  //   if (y.phase === "mode1") {
+  //     const v = r.vote;
+  //     if (!(v && v.total >= SHELF_MIN_TOTAL && v.votes / v.total >= SHELF_MIN_RATIO)) return;
+  //     y.run = v.shelf === y.runShelf ? (y.run || 0) + 1 : 1;
+  //     y.runShelf = v.shelf;
+  //     if (y.run < SHELF_CONFIRM_N) return;
+  //     const g = mode1Guidance(v.shelf, tgt.shelf);
+  //     if (!g) return;
+  //     if (g.dir === "STOP") {
+  //       y.phase = "mode2wait";
+  //       ySpeak("この棚です。スマホを棚に向けてください");
+  //       addLog("y", "mode2 を待つ");
+  //       setTimeout(() => {
+  //         if (yRef.current.phase === "mode2wait") {
+  //           yRef.current.phase = "mode2";
+  //           addLog("y", "mode2 へ");
+  //         }
+  //       }, MODE2_AFTER_MS);
+  //       return;
+  //     }
+  //     ySpeak(g.text);
+  //     return;
+  //   }
+  //   // mode2
+  //   const g = mode2Guidance(r.products, tgt);
+  //   if (!g) {
+  //     if (!y.backSpoken) {
+  //       y.backSpoken = true;
+  //       ySpeak("一歩後ろに下がってください");
+  //     }
+  //     ySetVib("STOP", 0);
+  //     return;
+  //   }
+  //   y.backSpoken = false;
+  //   ySpeak(g.text);
+  //   ySetVib(g.dir, g.level);
+  // };
+
+  // --- Y(12/8 夜 作り直し): 中間審査の main ループと同じ。0.1秒ごとに1コマ分を進める ---
+  const yStartNav = (p) => {
+    yNavRef.current = new YNav(p);
+    yReqRef.current = { busy: false, id: 0, started: 0, lastReq: 0, errUntil: 0, latest: null };
+    yActRef.current = { vib: "STOP", pwm: 0, level: null, speak: null };
+    ySndRef.current = { lastDir: null, lastGap: null, lastSend: 0, lastSpeak: null, goalSpoken: false, lastCtx: "" };
+    readyWaitRef.current = null;
+    yLogKeyRef.current = "";
+    yRef.current = { phase: "nav" };
+    addLog("y", "案内を始める(モード1)");
+    if (yTickRef.current) clearInterval(yTickRef.current);
+    yTickRef.current = setInterval(yTick, 100);
   };
-  const runY = (r, tgt) => {
-    const y = yRef.current;
-    if (!tgt || !y.phase || y.phase === "select" || y.phase === "live" || y.phase === "mode2wait") return;
-    if (r.targetFound) {
-      yToLive(tgt);
-      return;
+
+  // 写真を撮る(Live の1秒1枚と同じカメラ。撮っている途中なら終わるまで待つ)。{ uri, width, height } か null
+  const grabPhoto = async () => {
+    const t0 = Date.now();
+    while (capturingRef.current) {
+      if (Date.now() - t0 > 1500) return null;
+      await new Promise((r) => setTimeout(r, 30));
     }
-    if (y.phase === "mode1") {
-      const v = r.vote;
-      if (!(v && v.total >= SHELF_MIN_TOTAL && v.votes / v.total >= SHELF_MIN_RATIO)) return;
-      y.run = v.shelf === y.runShelf ? (y.run || 0) + 1 : 1;
-      y.runShelf = v.shelf;
-      if (y.run < SHELF_CONFIRM_N) return;
-      const g = mode1Guidance(v.shelf, tgt.shelf);
-      if (!g) return;
-      if (g.dir === "STOP") {
-        y.phase = "mode2wait";
-        ySpeak("この棚です。スマホを棚に向けてください");
-        addLog("y", "mode2 を待つ");
-        setTimeout(() => {
-          if (yRef.current.phase === "mode2wait") {
-            yRef.current.phase = "mode2";
-            addLog("y", "mode2 へ");
-          }
-        }, MODE2_AFTER_MS);
-        return;
+    if (!cameraRef.current || !sessionRef.current) return null;
+    capturingRef.current = true;
+    try {
+      return await cameraRef.current.takePictureAsync({ quality: 0.7, shutterSound: false });
+    } catch (e) {
+      addLog("error", `カメラ(Y): ${e?.message}`);
+      return null;
+    } finally {
+      capturingRef.current = false;
+    }
+  };
+
+  // 中間審査の resolve_landmark_coordinate と同じ: 単語の重なりで DB の名前に合わせ、足りなければ文字だけの AI に候補から選ばせる
+  const resolveLandmark = async (raw) => {
+    const fz = fuzzyMatch(raw, 0.5);
+    if (fz.name) return { landmark: findByExactName(fz.name), score: fz.score, method: "fuzzy" };
+    const cands = fuzzyTop(raw, 5);
+    const key = locKeysRef.current.openai;
+    if (!key || !cands.length || cands[0].score <= 0) return { landmark: null, score: fz.score, method: "unresolved" };
+    const prompt =
+      "カメラ画像から読み取った商品名と、データベースの商品名候補を照合します。\n" +
+      `読み取った商品名: 「${raw}」\n候補:\n${cands.map((c) => `- ${c.name}`).join("\n")}\n\n` +
+      "読み取った商品名と同一商品と考えられる候補を1つ選んでください。" +
+      "表記揺れ（略記・直訳・大文字小文字）は同一とみなしますが、" +
+      "別商品・別容量しかない場合は null を返してください。\n" +
+      'JSON出力形式: {"produto": "候補の完全な商品名" または null}';
+    try {
+      const res = await fetch(OPENAI_VISION_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: "gpt-5.6-terra", // 中間審査 product_resolver.py の TEXT_VLM_MODEL
+          response_format: { type: "json_object" },
+          messages: [{ role: "user", content: prompt }],
+          max_completion_tokens: 2000,
+        }),
+      });
+      const body = await res.json();
+      const picked = JSON.parse(body?.choices?.[0]?.message?.content || "{}")?.produto;
+      const hit = cands.find((c) => c.name === picked);
+      if (hit) return { landmark: findByExactName(hit.name), score: hit.score, method: "text_vlm" };
+    } catch (_) {}
+    return { landmark: null, score: fz.score, method: "unresolved" };
+  };
+
+  // 1枚撮って送る(中間審査 gpt_worker)。返事は yReqRef.latest に置く。古い番号の返事は捨てる
+  const ySend = async (spec) => {
+    const rq = yReqRef.current;
+    const n = yNavRef.current;
+    if (!n) return;
+    rq.busy = true;
+    rq.id += 1;
+    const myId = rq.id;
+    rq.started = Date.now();
+    rq.lastReq = Date.now();
+    const tSec = ((Date.now() - startTimeRef.current) / 1000).toFixed(1);
+    let ctx = null;
+    let ref = null;
+    let img = null;
+    try {
+      const photo = await grabPhoto();
+      if (!photo) throw new Error("写真が撮れない");
+      ctx = ImageManipulator.manipulate(photo.uri);
+      const W = photo.width;
+      const H = photo.height;
+      if (spec.crop === "center_w") {
+        const cw = Math.round(W * MODE1_CENTER_RATIO);
+        ctx = ctx.crop({ originX: Math.round((W - cw) / 2), originY: 0, width: cw, height: H });
+      } else if (spec.crop === "center_wh") {
+        const cw = Math.round(W * CHECK_CENTER);
+        const ch = Math.round(H * CHECK_CENTER);
+        ctx = ctx.crop({ originX: Math.round((W - cw) / 2), originY: Math.round((H - ch) / 2), width: cw, height: ch });
       }
-      ySpeak(g.text);
-      return;
-    }
-    // mode2
-    const g = mode2Guidance(r.products, tgt);
-    if (!g) {
-      if (!y.backSpoken) {
-        y.backSpoken = true;
-        ySpeak("一歩後ろに下がってください");
+      // 中間審査: 横が800を超えたら800に縮める
+      const cropW = spec.crop === "full" ? W : Math.round(W * (spec.crop === "center_w" ? MODE1_CENTER_RATIO : CHECK_CENTER));
+      if (cropW > 800) ctx = ctx.resize({ width: 800 });
+      ref = await ctx.renderAsync();
+      img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
+      try { new File(photo.uri).delete(); } catch (_) {}
+      // 撮った写真は Live にも回す(Live の1秒1枚の代わり。1秒より詰めては送らない)
+      if (spec.crop === "full" && Date.now() - lastLiveFrameAtRef.current >= FRAME_INTERVAL_MS && sessionRef.current?.sendFrame(img.base64)) {
+        lastLiveFrameAtRef.current = Date.now();
+        setFramesSent((k) => k + 1);
       }
-      ySetVib("STOP", 0);
-      return;
+      const tgt = n.t;
+      const sys = buildYPrompt(tgt.name, spec.vertical);
+      const m = LOCATOR_MODELS.find((x) => x.id === locatorModel) || LOCATOR_MODELS[0];
+      const key = locKeysRef.current[m.keyProvider];
+      if (!key) throw new Error(`${m.keyProvider} のキーがない`);
+      const r = m.keyProvider === "openai"
+        ? await askOpenAI(key, sys, img.base64, m.id, m.effort, shelfContextText())
+        : await askGemini(key, m.id, m.thinkingLevel, `${sys}\n\n${shelfContextText()}`, img.base64);
+      const latency = Date.now() - rq.started;
+      if (myId !== yReqRef.current.id) {
+        addLog("y_req", `t=${tSec} 古い答えを捨てる(${(latency / 1000).toFixed(1)}秒)`);
+      } else if (!r.ok) {
+        addLog("y_req", `t=${tSec} ${latency}ms 失敗 ${r.error}`);
+        rq.latest = { error: true, startedAt: rq.started };
+        rq.busy = false;
+      } else {
+        const data = r.json || {};
+        const nm = data.name === null || data.name === undefined ? "" : String(data.name).trim();
+        let lm = { landmark: null, score: 0, method: null };
+        if (!data.found && nm && !["不明", "null", "None"].includes(nm)) lm = await resolveLandmark(nm);
+        const latency2 = Date.now() - rq.started;
+        addLog("y_req", `t=${tSec} ${r.ms}ms ${spec.crop} ${JSON.stringify(data)}${lm.landmark ? ` => ${lm.method}:${lm.landmark.name}` : ""}`);
+        if (myId === yReqRef.current.id) {
+          rq.latest = { data, landmark: lm.landmark, score: lm.score, method: lm.method, latency: latency2, startedAt: rq.started };
+          rq.busy = false;
+        }
+      }
+      // 送った写真は frames に残す(t<秒>y.jpg。Live に送った写真と区別)
+      if (framesDirRef.current && img?.uri) {
+        try { new File(img.uri).move(new File(framesDirRef.current, `t${tSec.padStart(6, "0")}y.jpg`)); } catch (_) {
+          try { new File(img.uri).delete(); } catch (__) {}
+        }
+      }
+    } catch (e) {
+      addLog("y_req", `t=${tSec} 失敗 ${e?.message}`);
+      if (myId === yReqRef.current.id) {
+        rq.latest = { error: true, startedAt: rq.started };
+        rq.busy = false;
+      }
+    } finally {
+      try { ctx?.release(); } catch (_) {}
+      try { ref?.release(); } catch (_) {}
     }
-    y.backSpoken = false;
-    ySpeak(g.text);
-    ySetVib(g.dir, g.level);
+  };
+
+  // 中間審査 trigger_confirm_iphone: 質問を読み上げ、Live の聞き取り(利用者の言葉)で「はい」を待つ
+  const yAsk = (q) => {
+    const rw = readyWaitRef.current;
+    if (rw) rw.answer = null;
+    ySpeak(q);
+  };
+
+  // iPhone 側の振動(中間審査 App.js の vibrate の受け方と同じ)
+  const yHaptic = (dir, pwm, gap) => {
+    if (["UP", "DOWN", "LEFT", "RIGHT"].includes(dir) && gap !== null) {
+      ySetVib(dir, gap);
+    } else if (dir === "GOAL") {
+      ySetVib("STOP", null);
+      if (onVibrate) onVibrate("GOAL");
+    } else if (dir === "STOP" || !pwm) {
+      ySetVib("STOP", null);
+    } else {
+      ySetVib("STOP", null);
+      if (onVibrate) onVibrate(dir);
+    }
+  };
+
+  const yTick = () => {
+    const n = yNavRef.current;
+    if (!n || !sessionRef.current) return;
+    const now = Date.now();
+    const rq = yReqRef.current;
+    const act = yActRef.current;
+    const snd = ySndRef.current;
+    if (rq.busy && now - rq.started > STALE_MS) {
+      rq.id += 1;
+      rq.busy = false;
+      addLog("y_log", `返事が${STALE_MS / 1000}秒を超えたので、新しい画像を送り直す`);
+    }
+    if (rq.latest && now - rq.latest.startedAt > STALE_MS) {
+      rq.latest = null;
+      addLog("y_log", "古い答えを捨てる");
+    }
+    if (rq.latest && rq.latest.error) {
+      rq.latest = null;
+      rq.errUntil = now + ERROR_PAUSE_MS;
+      addLog("y_log", "通信エラー。この答えは使わない");
+    }
+    if (now < rq.errUntil) rq.lastReq = now;
+
+    const rw = readyWaitRef.current;
+    if (rw) {
+      // モード2を始める前の「はい」待ち。待っているあいだは案内しない
+      const ans = rw.answer;
+      const timedOut = now - rw.t0 > READY_ASK_TIMEOUT_MS;
+      if (ans !== null || timedOut) {
+        const yes = !!ans && READY_WORDS.some((w) => ans.includes(w));
+        if (yes || rw.asked >= 2) {
+          addLog("y", `モード2開始の確認: 答え=${JSON.stringify(ans)} ${yes ? "(はい)" : "(聞き取れず。そのまま始める)"} 待った時間 ${((now - rw.tFirst) / 1000).toFixed(1)}秒`);
+          readyWaitRef.current = null;
+          rq.lastReq = 0;
+          rq.latest = null;
+        } else {
+          rw.asked += 1;
+          rw.t0 = now;
+          addLog("y", `モード2開始の確認: 答え=${JSON.stringify(ans)} => もう一度聞く`);
+          yAsk(READY_REASK_TEXT);
+        }
+      }
+    } else {
+      const spec = n.sendSpec(now);
+      if (spec && !rq.busy && now - rq.lastReq > spec.waitMs) ySend(spec);
+      const prevMode = n.navMode;
+      const res = rq.latest;
+      rq.latest = null;
+      const out = n.step(now, res);
+      if (out.dropInflight) {
+        rq.id += 1;
+        rq.busy = false;
+      }
+      if (prevMode === NAV_SHELF && n.navMode === NAV_PICK) {
+        const q = out.speak ? `${out.speak}。向けたら、はいと言ってください` : "スマホを棚に向けたら、はいと言ってください";
+        readyWaitRef.current = { t0: now, tFirst: now, asked: 1, answer: null };
+        addLog("y", `モード2開始の確認を送った: ${q}`);
+        yAsk(q);
+        out.speak = null;
+        snd.lastSpeak = null;
+      }
+      if (out.log) {
+        const k = out.log.replace(/\(\d+(\.\d+)?s\)/g, "");
+        if (res || k !== yLogKeyRef.current) addLog("y_log", out.log);
+        yLogKeyRef.current = k;
+      }
+      if (out.forceSpeak) snd.lastSpeak = null;
+      if (out.vib !== null) {
+        act.vib = out.vib;
+        act.pwm = out.pwm ?? 0;
+        act.level = out.level;
+        act.speak = out.speak;
+      }
+    }
+
+    // 振動と読み上げ(中間審査 main と同じ: 向きが変わったとき、または一定の間隔で送る。読み上げは言い方か向きが変わったとき)
+    const curDir = act.vib || "STOP";
+    const ratio = Math.max(0, Math.min((act.pwm || 0) / 1000, 1));
+    const interval = curDir === "GOAL" ? 1000 : 500 + ratio * 1000;
+    const dirChanged = curDir !== snd.lastDir;
+    const gap = ["UP", "DOWN", "LEFT", "RIGHT"].includes(curDir) ? (LEVEL_TO_GAP_MS[act.level] ?? null) : null;
+    const gapChanged = gap !== snd.lastGap;
+    const speakChanged = act.speak !== snd.lastSpeak;
+    if (dirChanged || gapChanged || now - snd.lastSend > interval) {
+      if (n.navMode !== NAV_SHELF) yHaptic(curDir, act.pwm || 0, gap);
+      if ((dirChanged || speakChanged) && act.speak && speakAllowed(act.speak, snd.goalSpoken, n.checkText)) {
+        if (act.speak === GOAL_TEXT) {
+          snd.goalSpoken = true;
+          n.checkFrom = now + CHECK_DELAY_MS;
+          addLog("y", "到着しました(3秒後から最終確認)");
+        }
+        ySpeak(act.speak);
+        snd.lastSpeak = act.speak;
+      }
+      snd.lastDir = curDir;
+      snd.lastGap = gap;
+      snd.lastSend = now;
+    }
   };
 
   const onSaveKey = async () => {
@@ -380,9 +676,14 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const ctx = ImageManipulator.manipulate(photo.uri).resize({ width: FRAME_WIDTH });
       const ref = await ctx.renderAsync();
       const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: FRAME_JPEG_QUALITY, base64: true });
-      if (img.base64 && session.sendFrame(img.base64)) setFramesSent((n) => n + 1);
+      // Y: 案内の写真を Live にも回しているので、1秒以内に送っていれば送らない
+      if (img.base64 && Date.now() - lastLiveFrameAtRef.current >= FRAME_INTERVAL_MS - 100 && session.sendFrame(img.base64)) {
+        lastLiveFrameAtRef.current = Date.now();
+        setFramesSent((n) => n + 1);
+      }
       // 修論本審査版 Z: 数枚に1枚を位置推定にも回す
-      if (isThesis && USES_LOCATOR(stage) && autoLocate && img.base64) {
+      // 旧(〜12/8 夜): Y もここで位置推定していた。今の Y は yTick が自分で撮って送る(返ってきたらすぐ次)
+      if (isThesis && stage === "Z" && autoLocate && img.base64) {
         frameCountRef.current += 1;
         if (frameCountRef.current % LOCATE_EVERY_N_FRAMES === 0) {
           runLocate(img.base64, ((Date.now() - startTimeRef.current) / 1000).toFixed(1));
@@ -442,6 +743,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     const runName = `${isThesis ? `thesis${stage}` : "live"}_${sid}_${stamp(new Date())}`;
     if (isThesis) {
       yRef.current = { phase: "select" };
+      yNavRef.current = null;
+      readyWaitRef.current = null;
+      lastLiveFrameAtRef.current = 0;
       setTarget(null);
       targetRef.current = null;
       setLocInfo("");
@@ -490,6 +794,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
             if (userLineRef.current) {
               pushLine(`あなた: ${userLineRef.current}`);
               addLog("user", userLineRef.current);
+              // Y: 「はい」待ちのあいだの利用者の言葉(中間審査の聞き取りの代わり)
+              if (readyWaitRef.current && readyWaitRef.current.answer === null) readyWaitRef.current.answer = userLineRef.current;
             }
             if (geminiLineRef.current) {
               pushLine(`${P.label}: ${geminiLineRef.current}`);
@@ -573,7 +879,12 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     askTimerRef.current = null;
     yStopVib();
     yRef.current = {};
+    if (yTickRef.current) clearInterval(yTickRef.current);
+    yTickRef.current = null;
+    yNavRef.current = null;
+    readyWaitRef.current = null;
     ttsBusyRef.current = false;
+    ttsCountRef.current = 0;
     try { Speech.stop(); } catch (_) {}
     if (sessionRef.current) {
       addLog("stop", reason);
@@ -720,11 +1031,13 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       )}
       {isThesis && USES_LOCATOR(stage) && (
         <>
-          <View style={styles.row}>
-            <Text style={styles.label}>自動で位置推定して知らせる</Text>
-            <Switch value={autoLocate} onValueChange={setAutoLocate} disabled={running} />
-          </View>
-          <Text style={styles.label}>位置推定に使うモデル(キーは各タブで保存したもの)</Text>
+          {stage === "Z" && (
+            <View style={styles.row}>
+              <Text style={styles.label}>自動で位置推定して知らせる</Text>
+              <Switch value={autoLocate} onValueChange={setAutoLocate} disabled={running} />
+            </View>
+          )}
+          <Text style={styles.label}>{stage === "Y" ? "案内の画像認識に使うモデル(中間審査は gpt-5.6-terra)" : "位置推定に使うモデル(キーは各タブで保存したもの)"}</Text>
           <View style={styles.eventWrap}>
             {LOCATOR_MODELS.map((m) => (
               <Pressable

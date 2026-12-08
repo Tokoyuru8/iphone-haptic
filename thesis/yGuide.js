@@ -1,3 +1,4 @@
+// 旧(12/8 夜の最初の Y)。今の Y は thesis/yNav.js(中間審査をそのまま移した版)。ここは Z の知らせに添える mode1Guidance / shelfToShelf だけ使っている
 // 修論本審査版 Y: 中間審査の案内(決まった言い方＋振動)をスマホに移したもの(2026-12-08 夜)
 // 元: speech-rec navigation_fixing.py(346ec21、12/4 の直し一覧1・2・3・6 まで入った版)
 //   - モード1(棚探索): calculate_shelf_guidance_mode1 / calculate_shelf_to_shelf_direction

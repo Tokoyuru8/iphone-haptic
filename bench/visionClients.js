@@ -22,7 +22,8 @@ function parseJson(text) {
 
 // 本番(speech-rec navigation_fixing.py の ask_gpt_high_performance)と同じ呼び方
 // model / effort を省くと今の本番(gpt-5.6-terra、none)
-export async function askOpenAI(apiKey, prompt, base64Jpeg, model = OPENAI_VISION_MODEL, effort = OPENAI_REASONING_EFFORT) {
+// userText: 画像の前に置く文(Y: 中間審査と同じく、商品リストを user 側に画像と一緒に送る)。省くと今までどおり画像だけ
+export async function askOpenAI(apiKey, prompt, base64Jpeg, model = OPENAI_VISION_MODEL, effort = OPENAI_REASONING_EFFORT, userText = null) {
   const t0 = Date.now();
   try {
     const res = await fetch(OPENAI_VISION_URL, {
@@ -37,7 +38,10 @@ export async function askOpenAI(apiKey, prompt, base64Jpeg, model = OPENAI_VISIO
           { role: "system", content: prompt },
           {
             role: "user",
-            content: [{ type: "image_url", image_url: { url: `data:image/jpeg;base64,${base64Jpeg}` } }],
+            content: [
+              ...(userText ? [{ type: "text", text: userText }] : []),
+              { type: "image_url", image_url: { url: `data:image/jpeg;base64,${base64Jpeg}` } },
+            ],
           },
         ],
       }),

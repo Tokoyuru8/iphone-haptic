@@ -37,7 +37,8 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 - Gemini / ChatGPT の切り替えと、X / Z の切り替えがある
   - X: Live に店の商品 DB（`thesis/data/products.json`、本番 DB の棚1〜7 の206件）と棚の並びを指示文で渡すだけ
   - Z: X ＋ `select_product` 関数で目的の商品を決めさせ、アプリが「[システム] …」の知らせを文字で送る（今どの棚の前か・目的の棚に着いた・商品が映った・カートが斜め・違う商品）。自動（`thesis/locator.js`、写真3枚に1枚を画像認識に回す）と、実験者のボタン（手動）の両方
-  - Y（12/8 夜）: 中間審査の案内（speech-rec navigation_fixing.py 346ec21 の決まった言い方＋振動）をスマホに移したもの（`thesis/yGuide.js`）。商品は Live が `select_product` で決め、そのあとアプリが読み上げと振動で案内し、目的の商品が映ったら Live に渡す。読み上げ中はマイクの音を Live に送らない
+  - 旧 Y（12/8 夜の最初の版）: 中間審査の案内（speech-rec navigation_fixing.py 346ec21 の決まった言い方＋振動）をスマホに移したもの（`thesis/yGuide.js`）。商品は Live が `select_product` で決め、そのあとアプリが読み上げと振動で案内し、目的の商品が映ったら Live に渡す。読み上げ中はマイクの音を Live に送らない
+  - Y（12/8 夜 作り直し、レオ「中間審査と最後の最後まで一緒に」・案1）: `thesis/yNav.js` に navigation_fixing.py 346ec21 の run_auto_logic・run_final_check・main の読み上げ／振動の決まりをそのまま移した。画像認識は返事が来たらすぐ次を撮って送る（4秒で打ち切り）。聞き方・モード1の真ん中半分・最終確認の真ん中も中間審査と同じ。Live は商品を聞いて select_product を呼ぶのと、質問に答えるだけ（ChatGPT にはアプリが言った案内を返事なしで会話に足す）。「この棚です」のあとは Live の聞き取りで「はい」を待つ。深度がないので距離の判定はなく、到着は「真ん中のまま10秒」
 - 開始から約5秒でアプリが Live に「お探しの商品はありますか？」と聞かせる（`thesis/thesisConfig.js` の ASK_TARGET_*）
 - 位置推定のモデルは画面で選ぶ（自動で測る画面と同じ5つ）。12/9 に自動で測る画面で速さを測ってから決める
 - 1回分は `pending/thesisX_…` / `thesisZ_…` に書き、停止したら PC に送る。log.tsv の kind: event_auto / event_manual / select / locate
