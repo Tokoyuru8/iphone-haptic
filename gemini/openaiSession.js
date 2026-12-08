@@ -51,7 +51,8 @@ export class OpenAISession {
           transcription: {
             model: OPENAI_TRANSCRIBE_MODEL,
             language: OPENAI_TRANSCRIBE_LANGUAGE,
-            prompt: OPENAI_TRANSCRIBE_PROMPT,
+            // ヒントがあるときだけ送る(12/8 2回目: ヒントの文そのものが文字起こしに出たので、今は送らない)
+            ...(OPENAI_TRANSCRIBE_PROMPT ? { prompt: OPENAI_TRANSCRIBE_PROMPT } : {}),
           },
           noise_reduction: OPENAI_NOISE_REDUCTION ? { type: OPENAI_NOISE_REDUCTION } : null,
           // 話し終わったら返事をする。利用者が話し始めたら返事を止める(公式の既定値)

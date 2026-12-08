@@ -108,7 +108,8 @@ export const OPENAI_TRANSCRIBE_MODEL = "gpt-4o-transcribe";
 export const OPENAI_TRANSCRIBE_LANGUAGE = "ja";
 // 旧(12/8): "スーパーでの買い物。商品名(洗剤、食品、飲み物など)や「右」「左」「何段目」が出てくる。"
 //   → 聞き取れない部分を例の「洗剤」で埋めた(言っていない「洗剤はどこですか？」がログに出た)ので、商品名の例を外した
-export const OPENAI_TRANSCRIBE_PROMPT = "スーパーでの買い物の会話。";
+// 旧(12/8 2回目): "スーパーでの買い物の会話。" → 聞き取れない部分にこの文そのものが出た。ヒントは送らない
+export const OPENAI_TRANSCRIBE_PROMPT = null;
 // 雑音を消す処理(ChatGPT 本体が聞く音に効く)。"far_field": 口から離れたマイク(胸やカートの iPhone)、
 // "near_field": 口の近くのマイク(イヤホンのマイクなど)、null: 切る。12/9 に試して決める
 export const OPENAI_NOISE_REDUCTION = "far_field";
