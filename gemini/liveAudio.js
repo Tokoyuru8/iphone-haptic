@@ -180,10 +180,19 @@ export class LiveAudio {
     const buffer = this.ctx.createBuffer(1, samples.length, ctxRate);
     buffer.copyToChannel(samples, 0);
     this.queue.enqueueBuffer(buffer);
+    // いつ鳴り終わるかの見込み(Y: Live が話し終わってからアプリの案内に戻すため。12/8 深夜)
+    const now = Date.now();
+    this.playEnd = Math.max(now, this.playEnd || 0) + (samples.length / ctxRate) * 1000;
+  }
+
+  // Live の声が鳴り終わる見込みの時刻(ミリ秒)。鳴っていなければ過去の時刻か 0
+  playingUntil() {
+    return this.playEnd || 0;
   }
 
   // 利用者が話し始めて Gemini の返事が中断されたとき(interrupted): 残りの音を捨てる
   clearPlayback() {
+    this.playEnd = 0;
     if (!this.queue) return;
     try {
       this.queue.clearBuffers();

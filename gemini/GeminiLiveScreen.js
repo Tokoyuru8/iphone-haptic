@@ -32,11 +32,12 @@ import {
   YNav, buildYPrompt, NAV_SHELF, NAV_PICK, STALE_MS, ERROR_PAUSE_MS, CHECK_DELAY_MS, MODE1_CENTER_RATIO, CHECK_CENTER,
   LEVEL_TO_GAP_MS, READY_WORDS, READY_ASK_TIMEOUT_MS, READY_REASK_TEXT, GOAL_TEXT, speakAllowed,
 } from "../thesis/yNav";
-import { Y_SELECT_RESULT, yContextText, yArrivedText } from "../thesis/thesisConfig";
+// 旧(12/8 深夜 f5e9d69): import { Y_SELECT_RESULT, yContextText, yArrivedText } from "../thesis/thesisConfig";
+import { Y_SELECT_RESULT, yContextText, yArrivedText, yQuestionText, Y_SLANT_EVERY_MS, Y_SLANT_TEXT } from "../thesis/thesisConfig";
 // Z の知らせに添える「中間審査の案内なら…」には、前の Y の言い方をそのまま使う
 import { mode1Guidance, shelfToShelf } from "../thesis/yGuide";
 import { askOpenAI, askGemini } from "../bench/visionClients";
-import { OPENAI_VISION_URL } from "../bench/visionConfig";
+import { OPENAI_VISION_URL, SLANT_QUESTION, slantFromGaps } from "../bench/visionConfig";
 
 // Z の自動の知らせ: 同じ種類を続けて送らない間隔
 const SHELF_EVENT_COOLDOWN_MS = 8000;
@@ -99,6 +100,12 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const yBufRef = useRef([]);
   const yCapLoopRef = useRef(false);
   const cameraReadyRef = useRef(false);
+  // 12/8 深夜 レオ「B＋C 軽い版」
+  // B: 案内の途中で利用者が話しかけたら、アプリは止まって Live に答えさせる(ChatGPT だけ。返事を作らない設定にできるため)
+  const yQRef = useRef({ active: false });
+  const yLastSaidRef = useRef("");
+  // C: 数秒に1回、案内とは別の呼び出しで斜めを見る(中間審査の聞き方は変えない)
+  const ySlantRef = useRef({ busy: false, last: 0, prevSide: "", lastSaidAt: 0 });
   const [apiKey, setApiKey] = useState(null);
   const [keyInput, setKeyInput] = useState("");
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -319,6 +326,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   // 旧(12/8 夜の最初の Y): ここで同じ文を弾き、「前へ進んでください」だけ6秒ごとに言い直していた。今は中間審査と同じく yTick が決める
   const ySpeak = (text) => {
     addLog("y_say", text);
+    if (text !== Y_SLANT_TEXT) yLastSaidRef.current = text;
     // 旧(12/8 夜): yContext(text);  アプリが言った案内を Live の会話に足していた。到着まではアプリだけにしたので送らない
     pushLine(`[アプリ] ${text}`);
     ttsCountRef.current += 1;
@@ -401,8 +409,12 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     yRef.current = { phase: "nav" };
     yAppOnlyRef.current = true;
     yListenRef.current = false;
+    yQRef.current = { active: false };
+    yLastSaidRef.current = "";
+    ySlantRef.current = { busy: false, last: Date.now(), prevSide: "", lastSaidAt: 0 };
     sessionRef.current?.setAutoRespond?.(false);
-    addLog("y", "案内を始める(モード1)。到着まではアプリだけ");
+    // 旧(12/8 深夜 f5e9d69): addLog("y", "案内を始める(モード1)。到着まではアプリだけ");
+    addLog("y", `案内を始める(モード1)。到着まではアプリが案内。話しかけたら Live が答える=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回`);
     yCaptureLoop();
     if (yTickRef.current) clearInterval(yTickRef.current);
     yTickRef.current = setInterval(yTick, 100);
@@ -513,12 +525,123 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         let best = buf[0];
         for (const f of buf) if (f.size > best.size) best = f;
         yBufRef.current = buf.filter((f) => f !== best);
+        // C: 斜めチェックの番が来ていたら、選ばれなかった写真を1枚回す(案内の写真は取らないので遅れない)
+        const sl = ySlantRef.current;
+        const nv = yNavRef.current;
+        if (nv && nv.navMode === NAV_SHELF && !sl.busy && !yQRef.current.active && Date.now() - sl.last >= Y_SLANT_EVERY_MS && yBufRef.current.length) {
+          const other = yBufRef.current[yBufRef.current.length - 1];
+          yBufRef.current = yBufRef.current.filter((f) => f !== other);
+          ySlant(other);
+        }
         return { ...best, n: buf.length, sizes: buf.map((f) => f.size) };
       }
       if (Date.now() - t0 > 1500 || !yNavRef.current) return null;
       await new Promise((r) => setTimeout(r, 30));
     }
   };
+
+  // C: 斜めチェック(棚板2枚の間の高さを左右で測らせ、比で決める。Z と同じ測り方)。2回続けて同じ向きならアプリが決まった言い方で言う
+  const ySlant = async (frame) => {
+    const sl = ySlantRef.current;
+    sl.busy = true;
+    sl.last = Date.now();
+    const tSec = ((Date.now() - startTimeRef.current) / 1000).toFixed(1);
+    let ctx = null;
+    let ref = null;
+    try {
+      ctx = ImageManipulator.manipulate(frame.uri);
+      if (frame.w > 800) ctx = ctx.resize({ width: 800 });
+      ref = await ctx.renderAsync();
+      const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
+      try { new File(frame.uri).delete(); } catch (_) {}
+      const prompt = `これはスーパーの棚を、買い物カートに付けた iPhone の背面カメラで撮った写真です。
+gap_left, gap_right: ${SLANT_QUESTION}
+
+JSON だけで答えてください:
+{"gap_left":0.3,"gap_right":0.3}`;
+      const m = LOCATOR_MODELS.find((x) => x.id === locatorModel) || LOCATOR_MODELS[0];
+      const key = locKeysRef.current[m.keyProvider];
+      if (!key) throw new Error(`${m.keyProvider} のキーがない`);
+      const r = m.keyProvider === "openai"
+        ? await askOpenAI(key, prompt, img.base64, m.id, m.effort)
+        : await askGemini(key, m.id, m.thinkingLevel, prompt, img.base64);
+      if (framesDirRef.current && img?.uri) {
+        try { new File(img.uri).move(new File(framesDirRef.current, `t${tSec.padStart(6, "0")}s.jpg`)); } catch (_) {
+          try { new File(img.uri).delete(); } catch (__) {}
+        }
+      }
+      if (!r.ok) throw new Error(r.error);
+      const j = r.json || {};
+      const s = slantFromGaps(j.gap_left, j.gap_right);
+      addLog("y_slant", `t=${tSec} ${r.ms}ms gaps=${JSON.stringify([j.gap_left ?? null, j.gap_right ?? null])} ratio=${s.ratio ? s.ratio.toFixed(2) : "-"} side=${s.side || "-"}`);
+      const side = s.side === "LEFT" || s.side === "RIGHT" ? s.side : "";
+      const now = Date.now();
+      const nv = yNavRef.current;
+      if (side && side === sl.prevSide && now - sl.lastSaidAt > SLANT_EVENT_COOLDOWN_MS
+          && nv && nv.navMode === NAV_SHELF && !readyWaitRef.current && !yQRef.current.active) {
+        sl.lastSaidAt = now;
+        addLog("y", `斜め(${side === "RIGHT" ? "右" : "左"}が近い)を2回続けて見た → 知らせる`);
+        ySpeak(Y_SLANT_TEXT);
+      }
+      sl.prevSide = side;
+    } catch (e) {
+      addLog("y_slant", `t=${tSec} 失敗 ${e?.message}`);
+      try { new File(frame.uri).delete(); } catch (_) {}
+    } finally {
+      try { ctx?.release(); } catch (_) {}
+      try { ref?.release(); } catch (_) {}
+      sl.busy = false;
+    }
+  };
+
+  // B: 案内の途中で利用者が話しかけた。アプリの声と振動を止め、そのときの写真と今の案内を添えて Live に答えさせる
+  const Y_Q_IGNORE = ["はい", "うん", "ええ", "えー", "あー", "あの", "えっと", "おー", "ん"];
+  const yIsQuestion = (text) => {
+    const t = String(text || "").replace(/[\s、。,.!?！？「」]/g, "");
+    return t.length >= 2 && !Y_Q_IGNORE.includes(t);
+  };
+  const yAskLive = async (text) => {
+    const s = sessionRef.current;
+    const n = yNavRef.current;
+    if (!s || !n || yQRef.current.active) return;
+    yQRef.current = { active: true, t0: Date.now(), doneAt: 0 };
+    try { Speech.stop(); } catch (_) {}
+    ttsCountRef.current = 0;
+    ttsBusyRef.current = false;
+    ySetVib("STOP", null);
+    const rq = yReqRef.current;
+    rq.id += 1;
+    rq.busy = false;
+    rq.latest = null;
+    addLog("y", `案内の途中で話しかけられた → 案内を止めて Live が答える: ${text}`);
+    let withPhoto = false;
+    const pick = await yPickFrame();
+    if (pick) {
+      let ctx = null;
+      let ref = null;
+      try {
+        ctx = ImageManipulator.manipulate(pick.uri);
+        if (pick.w > 800) ctx = ctx.resize({ width: 800 });
+        ref = await ctx.renderAsync();
+        const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
+        withPhoto = !!s.sendFrame(img.base64);
+        if (withPhoto) setFramesSent((k) => k + 1);
+        const tSec = ((Date.now() - startTimeRef.current) / 1000).toFixed(1);
+        try { new File(img.uri).move(new File(framesDirRef.current, `t${tSec.padStart(6, "0")}q.jpg`)); } catch (_) {
+          try { new File(img.uri).delete(); } catch (__) {}
+        }
+      } catch (e) {
+        addLog("error", `質問の写真: ${e?.message}`);
+      } finally {
+        try { new File(pick.uri).delete(); } catch (_) {}
+        try { ctx?.release(); } catch (_) {}
+        try { ref?.release(); } catch (_) {}
+      }
+    }
+    if (!sessionRef.current || !yQRef.current.active) return;
+    sendEvent(yQuestionText(yLastSaidRef.current, n.t, withPhoto), "auto");
+  };
+  const Y_Q_TIMEOUT_MS = 20000;
 
   // 1枚撮って送る(中間審査 gpt_worker)。返事は yReqRef.latest に置く。古い番号の返事は捨てる
   const ySend = async (spec) => {
@@ -659,6 +782,23 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     const rq = yReqRef.current;
     const act = yActRef.current;
     const snd = ySndRef.current;
+    // B: Live が答えているあいだは案内を止める。答え終わって声が鳴り終わったら(または20秒で)案内に戻る
+    const q = yQRef.current;
+    if (q.active) {
+      const playEnd = audioRef.current?.playingUntil?.() || 0;
+      const answered = q.doneAt && now > Math.max(q.doneAt, playEnd) + 500;
+      if (!answered && now - q.t0 <= Y_Q_TIMEOUT_MS) return;
+      yQRef.current = { active: false };
+      n.shiftTime(now - q.t0);
+      addLog("y", answered ? `Live が答え終わった(${((now - q.t0) / 1000).toFixed(1)}秒) → 案内に戻る` : "Live の答えが終わらない → 案内に戻る");
+      snd.lastSpeak = null;
+      snd.lastDir = null;
+      snd.lastGap = null;
+      rq.id += 1;
+      rq.busy = false;
+      rq.latest = null;
+      rq.lastReq = 0;
+    }
     if (rq.busy && now - rq.started > STALE_MS) {
       rq.id += 1;
       rq.busy = false;
@@ -913,12 +1053,20 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
             }
             geminiLineRef.current = "";
             userLineRef.current = "";
+            // B: Live の答えが終わった(声はこのあともしばらく鳴るので、yTick が鳴り終わりを待つ)
+            if (yQRef.current.active && !yQRef.current.doneAt) yQRef.current.doneAt = Date.now();
           }
         },
         onUserFinal: (text) => {
           if (readyWaitRef.current && readyWaitRef.current.answer === null && yListenRef.current) {
             readyWaitRef.current.answer = text;
             addLog("user", `(はい待ち) ${text}`);
+            return;
+          }
+          // B: 案内の途中の話しかけ
+          if (yAppOnlyRef.current && yNavRef.current && !readyWaitRef.current && !yQRef.current.active) {
+            if (yIsQuestion(text)) yAskLive(text);
+            else addLog("user", `(案内中・聞き流す) ${text}`);
           }
         },
         onToolCall: (name, args) => {
@@ -955,7 +1103,11 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         // 12/8 深夜: Y は到着まで Live にマイクを送らない(「はい」を聞くときだけ)
         (b64, mime) => {
           if (ttsBusyRef.current) return;
-          if (yAppOnlyRef.current && !yListenRef.current) return;
+          // 旧(12/8 深夜 f5e9d69): if (yAppOnlyRef.current && !yListenRef.current) return;
+          // 12/8 深夜 B: ChatGPT は案内中もマイクを送る(返事は作らない設定。話しかけたらアプリが答えさせる)。Gemini は今までどおり送らない
+          if (yAppOnlyRef.current && !yListenRef.current && !session.setAutoRespond) return;
+          // Live の声が鳴っているあいだは送らない(Live の声を利用者の話しかけと取り違えないため)
+          if (yAppOnlyRef.current && audioRef.current?.playingUntil?.() > Date.now()) return;
           session.sendAudio(b64, mime);
         },
         (err) => addLog("error", `マイク: ${err}`),
@@ -1006,6 +1158,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     readyWaitRef.current = null;
     yAppOnlyRef.current = false;
     yListenRef.current = false;
+    yQRef.current = { active: false };
     ttsBusyRef.current = false;
     ttsCountRef.current = 0;
     try { Speech.stop(); } catch (_) {}

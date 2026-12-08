@@ -214,6 +214,14 @@ export class YNav {
   }
 
   // 次の写真をどう送るか。null なら送らない。{ crop: "center_w" | "full" | "center_wh", vertical, waitMs }
+  // 案内を止めていたぶん(Y: 利用者の質問に Live が答えるあいだ)、時刻の記録を後ろにずらす。
+  // ずらさないと、再開した瞬間に「見失って8秒」などと判断してしまう(中間審査にはない、12/8 深夜 B)
+  shiftTime(dt) {
+    for (const k of Object.keys(this)) {
+      if (typeof this[k] === "number" && this[k] > 1e12) this[k] += dt;
+    }
+  }
+
   sendSpec(now) {
     if (this.checkFrom !== null && this.navMode === NAV_PICK) {
       if (now < this.checkFrom) return null;
