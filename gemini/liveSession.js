@@ -7,7 +7,7 @@ import {
   LIVE_MODEL,
   LIVE_WS_URL,
   LANGUAGE_CODE,
-  SYSTEM_INSTRUCTION,
+  buildInstruction,
   VIBRATE_TOOL,
   RECONNECT_BEFORE_MS,
 } from "./liveConfig";
@@ -45,9 +45,8 @@ export class LiveSession {
       outputAudioTranscription: {},
       inputAudioTranscription: {},
     };
-    if (this.opt.useInstruction) {
-      setup.systemInstruction = { parts: [{ text: SYSTEM_INSTRUCTION }] };
-    }
+    // 旧: useInstruction のときだけ SYSTEM_INSTRUCTION を送っていた。視覚障がいの前提は常に送る(12/8)
+    setup.systemInstruction = { parts: [{ text: buildInstruction(this.opt.useInstruction) }] };
     if (this.opt.useVibrateTool) {
       setup.tools = [VIBRATE_TOOL];
     }

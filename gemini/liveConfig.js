@@ -55,6 +55,17 @@ export const VIBRATE_TOOL = {
   ],
 };
 
+// 利用者が視覚障がい者であるという前提(12/8 レオ)。「誘導の指示文を使う」がオフでも必ず送る。
+// 実機(ChatGPT)で、障害物を頼まれるまで言わない・「棚が見えるように」など見える人向けの言い方が出たので足した
+export const BASE_INSTRUCTION = `利用者は視覚障がいのある人です。目が見えないので、画面も周りも自分では確かめられません。
+「見てください」「確認してください」のような、見える人向けの言い方はしないでください。
+進む方向に人・カート・台車などの障害物が映ったら、聞かれなくても先に「止まってください。前に台車があります」のように伝えてください。`;
+
+// 前提と指示文をつないで、実際に送る文を作る
+export function buildInstruction(useInstruction) {
+  return useInstruction ? `${BASE_INSTRUCTION}\n\n${SYSTEM_INSTRUCTION}` : BASE_INSTRUCTION;
+}
+
 // Gemini への指示文。誘導の言い方の案は early_work の
 // .secretary/work/research/notes/system/gemini-live-guidance-phrases-20261208.md にまとめた
 export const SYSTEM_INSTRUCTION = `あなたは視覚障がいのある人の買い物を手伝うアシスタントです。
@@ -95,7 +106,9 @@ export const OPENAI_VOICE = "marin";
 export const OPENAI_TRANSCRIBE_MODEL = "gpt-4o-transcribe";
 // 文字起こしの言語とヒント(画面に出る文字だけに効く。ChatGPT 本体は音を直接聞いている)
 export const OPENAI_TRANSCRIBE_LANGUAGE = "ja";
-export const OPENAI_TRANSCRIBE_PROMPT = "スーパーでの買い物。商品名(洗剤、食品、飲み物など)や「右」「左」「何段目」が出てくる。";
+// 旧(12/8): "スーパーでの買い物。商品名(洗剤、食品、飲み物など)や「右」「左」「何段目」が出てくる。"
+//   → 聞き取れない部分を例の「洗剤」で埋めた(言っていない「洗剤はどこですか？」がログに出た)ので、商品名の例を外した
+export const OPENAI_TRANSCRIBE_PROMPT = "スーパーでの買い物の会話。";
 // 雑音を消す処理(ChatGPT 本体が聞く音に効く)。"far_field": 口から離れたマイク(胸やカートの iPhone)、
 // "near_field": 口の近くのマイク(イヤホンのマイクなど)、null: 切る。12/9 に試して決める
 export const OPENAI_NOISE_REDUCTION = "far_field";

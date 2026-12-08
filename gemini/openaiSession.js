@@ -15,7 +15,7 @@ import {
   OPENAI_NOISE_REDUCTION,
   OPENAI_IMAGE_DETAIL,
   OPENAI_VIBRATE_TOOL,
-  SYSTEM_INSTRUCTION,
+  buildInstruction,
 } from "./liveConfig";
 
 export class OpenAISession {
@@ -67,7 +67,8 @@ export class OpenAISession {
         output: { format: { type: "audio/pcm", rate: OPENAI_SAMPLE_RATE }, voice: OPENAI_VOICE },
       },
     };
-    if (this.opt.useInstruction) session.instructions = SYSTEM_INSTRUCTION;
+    // 旧: if (this.opt.useInstruction) session.instructions = SYSTEM_INSTRUCTION;  視覚障がいの前提は常に送る(12/8)
+    session.instructions = buildInstruction(this.opt.useInstruction);
     if (this.opt.useVibrateTool) session.tools = [OPENAI_VIBRATE_TOOL];
     return { type: "session.update", session };
   }
