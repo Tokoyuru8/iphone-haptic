@@ -25,3 +25,9 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 - 上の切り替えの「自動で測る」。中身は `bench/`。棚の前に置いて開始すると、決まった間隔で写真を撮り、gpt-5.6-terra と Gemini（`gemini-3.5-flash-lite`）の両方に送って答えと秒数を TSV に残す。写真も残す
 - 目的: 新しい版（スマホ1台）の画像認識にどちらを使うか、深度の代わり（文字が読めるか・商品の枠の大きさ）と斜め検知ができるかを決める
 - キーは Gemini Live の画面で保存したものを使う
+
+## PC に送る（2026-12-08〜）
+- 自動で測る画面・Gemini Live の画面は、1回分（開始〜停止）の写真と結果を `pending/<回の名前>/` に書き、停止したらノートPC に送る（`upload/pcUpload.js`、欄は `upload/PcUploadBox.js`）。届いたら iPhone から消す。届かなければ残して「未送信を送る」
+- Live の写真は `frames/t<開始からの秒>.jpg`。`log.tsv` の time_s と同じ数え方で紐付く
+- PC 側は `tools/phone_log_receiver.py`（`tools/PCで受け取る.bat` で起動）。保存先は `Documents/dev/phone-logs/<日付>/<回>/`。合言葉は `phone-logs/_token.txt`（GitHub に上げない）
+- これから作る新しい版も、同じ仕組みで写真と答えを送る

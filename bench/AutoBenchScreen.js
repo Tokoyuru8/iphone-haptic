@@ -1,17 +1,19 @@
 // 自動で測る画面(2026-12-08)
 // 使い方: iPhone を棚の前に固定 → 札(例「1m」「斜め右15」)と目的の商品を入れる → 「開始」
 //   → 決まった間隔で写真を撮り、同じ写真を gpt-5.6-terra と Gemini に送る → 決まった回数で自動で止まる
-// 記録: ファイル アプリの「このiPhone内 > iphone-haptic」に
-//   bench_<日時>.tsv(答えと秒数)と bench_<日時>/ フォルダ(送った写真)が残る。置き直しても同じファイルに足していく
+// 記録: 1回(開始〜自動で止まる)ごとに pending/bench_<日時>_<札>/ に results.tsv(答えと秒数)と写真を書き、
+//   終わったらノートPC に送る(upload/pcUpload.js)。届いたら iPhone から消す。届かなければ残して「未送信を送る」
 // API キーは Gemini Live の画面で保存したもの(キーチェーン)をそのまま使う
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View, TextInput, Pressable, Switch, Share, ScrollView } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import { File, Directory, Paths } from "expo-file-system";
+import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { loadApiKey, maskKey } from "../gemini/apiKeyStore";
 import { askOpenAI, askGemini } from "./visionClients";
+import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
+import PcUploadBox from "../upload/PcUploadBox";
 import {
   OPENAI_VISION_MODEL, GEMINI_VISION_MODEL, BENCH_WIDTH, BENCH_JPEG_QUALITY,
   INTERVAL_CHOICES_S, SHOTS_CHOICES, buildBenchPrompt,
@@ -61,13 +63,15 @@ export default function AutoBenchScreen() {
   const [done, setDone] = useState(0);
   const [status, setStatus] = useState("停止");
   const [lines, setLines] = useState([]);
-  const [fileName, setFileName] = useState("");
+  const [runName, setRunName] = useState("");
 
   const cameraRef = useRef(null);
   const stopRef = useRef(false);
-  const rowsRef = useRef([]); // 書き出し用の全行(ヘッダーなし)
+  const rowsRef = useRef([]); // 書き出し用の全行(この画面を開いてからの全部。ヘッダーなし)
+  const runRowsRef = useRef([]); // 今の回の行
   const logFileRef = useRef(null);
-  const imgDirRef = useRef(null);
+  const imgDirRef = useRef(null); // 今の回のフォルダ(写真と results.tsv)
+  const pcBoxRef = useRef(null);
 
   useEffect(() => {
     loadApiKey("openai").then(setOpenaiKey);
@@ -80,26 +84,28 @@ export default function AutoBenchScreen() {
 
   const pushLine = (t) => setLines((prev) => [...prev.slice(-20), t]);
 
-  // ファイルは最初の開始のときに1つ作り、置き直しても同じファイルに足していく
-  const ensureFiles = () => {
-    if (logFileRef.current) return;
-    const name = `bench_${stamp(new Date())}`;
+  // 開始のたびに、その回のフォルダを作る
+  const makeRunFiles = (lbl) => {
+    const safeLabel = clean(lbl).replace(/[\\/:*?"<>| ]/g, "_") || "nolabel";
+    const name = `bench_${stamp(new Date())}_${safeLabel}`;
     try {
-      const dir = new Directory(Paths.document, name);
-      dir.create();
+      const dir = createRunDir(name);
       imgDirRef.current = dir;
-      logFileRef.current = new File(Paths.document, `${name}.tsv`);
+      logFileRef.current = new File(dir, "results.tsv");
       logFileRef.current.create({ overwrite: true });
-      setFileName(`${name}.tsv`);
+      runRowsRef.current = [];
+      setRunName(name);
+      return dir;
     } catch (e) {
       pushLine(`保存の準備に失敗: ${e?.message}`);
+      return null;
     }
   };
 
   const saveLog = () => {
     if (!logFileRef.current) return;
     try {
-      logFileRef.current.write([HEADER, ...rowsRef.current].join("\n"));
+      logFileRef.current.write([HEADER, ...runRowsRef.current].join("\n"));
     } catch (_) {}
   };
 
@@ -137,13 +143,14 @@ export default function AutoBenchScreen() {
       setStatus("送れるモデルがない(キーかスイッチを確認)");
       return;
     }
-    ensureFiles();
+    const lbl = label.trim() || "nolabel";
+    const runDir = makeRunFiles(lbl);
+    if (!runDir) return;
     stopRef.current = false;
     setRunning(true);
     setDone(0);
     activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
     const prompt = buildBenchPrompt(target);
-    const lbl = label.trim() || "nolabel";
     pushLine(`--- ${lbl}(${intervalS}秒ごと × ${shots}回、${models.map((m) => m.name).join(" と ")})`);
     // カメラが立ち上がるまで少し待つ
     setStatus("カメラの準備中...");
@@ -157,7 +164,9 @@ export default function AutoBenchScreen() {
         // 同じ写真を両方に同時に送る
         const results = await Promise.all(models.map((m) => m.ask(prompt, base64)));
         results.forEach((r, k) => {
-          rowsRef.current.push(toRow(lbl, i, models[k].name, r, imageName));
+          const row = toRow(lbl, i, models[k].name, r, imageName);
+          rowsRef.current.push(row);
+          runRowsRef.current.push(row);
           const j = r.json || {};
           pushLine(
             `${i} ${models[k].name}: ${(r.ms / 1000).toFixed(2)}秒 ` +
@@ -175,9 +184,17 @@ export default function AutoBenchScreen() {
       const wait = intervalS * 1000 - (Date.now() - t0);
       if (i < shots && wait > 0 && !stopRef.current) await sleep(wait);
     }
-    setRunning(false);
-    setStatus(stopRef.current ? "途中で止めた" : "終わった(置き直して札を変えて、もう一度開始)");
     deactivateKeepAwake(KEEP_AWAKE_TAG);
+    const stopped = stopRef.current;
+    // この回を PC に送る
+    logFileRef.current = null;
+    imgDirRef.current = null;
+    setStatus("PC に送っています...");
+    const up = await uploadRun(runDir, await loadPcSettings(), (s, n) => setStatus(`PC に送っています... ${s}/${n}`));
+    pcBoxRef.current?.refresh();
+    const head = stopped ? "途中で止めた" : "終わった";
+    setStatus(up.ok ? `${head}。PC に送った(置き直して札を変えて、もう一度開始)` : `${head}。PC に送れなかった(${up.error})。iPhone に残してある`);
+    setRunning(false);
   };
 
   const stop = () => {
@@ -187,16 +204,6 @@ export default function AutoBenchScreen() {
 
   const share = () => {
     Share.share({ message: [HEADER, ...rowsRef.current].join("\n") });
-  };
-
-  // 新しいファイルに分けたいとき(例: 日を変えて測る)
-  const newFile = () => {
-    if (running) return;
-    logFileRef.current = null;
-    imgDirRef.current = null;
-    rowsRef.current = [];
-    setFileName("");
-    setLines([]);
   };
 
   return (
@@ -249,7 +256,7 @@ export default function AutoBenchScreen() {
         <Text style={styles.bigBtnText}>{running ? "止める" : "開始"}</Text>
       </Pressable>
 
-      {fileName ? <Text style={styles.info}>保存先: {fileName}(写真は同じ名前のフォルダ)</Text> : null}
+      {runName ? <Text style={styles.info}>この回: {runName}</Text> : null}
 
       <View style={styles.transcript}>
         {lines.map((l, i) => (
@@ -261,10 +268,9 @@ export default function AutoBenchScreen() {
         <Pressable style={styles.smallBtn} onPress={share}>
           <Text style={styles.smallBtnText}>結果を書き出す</Text>
         </Pressable>
-        <Pressable style={styles.smallBtn} onPress={newFile} disabled={running}>
-          <Text style={styles.smallBtnText}>新しいファイルにする</Text>
-        </Pressable>
       </View>
+
+      <PcUploadBox ref={pcBoxRef} disabled={running} />
     </ScrollView>
   );
 }

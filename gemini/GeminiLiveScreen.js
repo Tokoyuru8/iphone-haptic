@@ -6,12 +6,14 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View, TextInput, Pressable, Switch, Share, ScrollView } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import { File, Paths } from "expo-file-system";
+import { File, Directory } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { loadApiKey, saveApiKey, deleteApiKey, maskKey } from "./apiKeyStore";
 import { LiveSession } from "./liveSession";
 import { OpenAISession } from "./openaiSession";
 import { LiveAudio } from "./liveAudio";
+import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
+import PcUploadBox from "../upload/PcUploadBox";
 import {
   FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, LIVE_MODEL,
   INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE, OPENAI_NOISE_REDUCTION, PLAYBACK_GAIN,
@@ -60,6 +62,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
   const startTimeRef = useRef(0);
   const logRef = useRef([]); // 書き出し用の全ログ
   const logFileRef = useRef(null); // iPhone の中に自動で保存するファイル
+  // 12/8: 1回分(開始〜停止)を pending/live_<ID>_<日時>/ にまとめる。log.tsv と frames/(送った写真)。停止したら PC に送る
+  const runDirRef = useRef(null);
+  const framesDirRef = useRef(null);
+  const pcBoxRef = useRef(null);
   const startingRef = useRef(false); // 開始の処理の途中か(二重に開始しない)
   const geminiLineRef = useRef("");
   const userLineRef = useRef("");
@@ -125,11 +131,21 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
       const ref = await ctx.renderAsync();
       const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: FRAME_JPEG_QUALITY, base64: true });
       if (img.base64 && session.sendFrame(img.base64)) setFramesSent((n) => n + 1);
-      // 1秒に1枚撮るので、使い終わった画像は消す(10分で600枚たまるのを防ぐ)
       ctx.release();
       ref.release();
-      for (const uri of [photo.uri, img.uri]) {
-        try { new File(uri).delete(); } catch (_) {}
+      try { new File(photo.uri).delete(); } catch (_) {}
+      // 旧(12/8 まで): 送った写真もすぐ消していた。今は会話のログと秒数で紐付けて残し、停止したら PC に送る
+      // ファイル名は開始からの秒数(例 t0012.3.jpg)。log.tsv の time_s と同じ数え方
+      let kept = false;
+      if (framesDirRef.current) {
+        const t = ((Date.now() - startTimeRef.current) / 1000).toFixed(1).padStart(6, "0");
+        try {
+          new File(img.uri).move(new File(framesDirRef.current, `t${t}.jpg`));
+          kept = true;
+        } catch (_) {}
+      }
+      if (!kept) {
+        try { new File(img.uri).delete(); } catch (_) {}
       }
     } catch (e) {
       addLog("error", `カメラ: ${e?.message}`);
@@ -165,12 +181,20 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     userLineRef.current = "";
     startTimeRef.current = Date.now();
     const sid = subjectId.trim() || "noid";
-    const fileName = `live_${sid}_${stamp(new Date())}.tsv`;
+    // 旧(12/8 まで): ログは Documents/live_<ID>_<日時>.tsv に1つだけ置いていた
+    const runName = `live_${sid}_${stamp(new Date())}`;
     try {
-      logFileRef.current = new File(Paths.document, fileName);
+      const dir = createRunDir(runName);
+      const frames = new Directory(dir, "frames");
+      frames.create();
+      runDirRef.current = dir;
+      framesDirRef.current = frames;
+      logFileRef.current = new File(dir, "log.tsv");
       logFileRef.current.create({ overwrite: true });
-      setLogFileName(fileName);
+      setLogFileName(`${runName}(停止したら PC に送る)`);
     } catch (e) {
+      runDirRef.current = null;
+      framesDirRef.current = null;
       logFileRef.current = null;
       setLogFileName("(保存できない)");
     }
@@ -269,6 +293,17 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     }
     setRunning(false);
     if (onStopped) onStopped();
+    // この回を PC に送る(届かなければ iPhone に残る。「未送信を送る」であとから送れる)
+    const runDir = runDirRef.current;
+    runDirRef.current = null;
+    framesDirRef.current = null;
+    logFileRef.current = null;
+    if (runDir) {
+      setStatus("停止。PC に送っています...");
+      const up = await uploadRun(runDir, await loadPcSettings());
+      setStatus(up.ok ? "停止。PC に送った" : `停止。PC に送れなかった(${up.error})。iPhone に残してある`);
+      pcBoxRef.current?.refresh();
+    }
   };
 
   const onPressStop = () => {
@@ -389,6 +424,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
           </Pressable>
         </View>
       </View>
+
+      <PcUploadBox ref={pcBoxRef} disabled={running} />
     </ScrollView>
   );
 }
