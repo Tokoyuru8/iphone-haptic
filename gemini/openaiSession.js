@@ -60,6 +60,41 @@ export class OpenAISession {
     if (this.h.onLog) this.h.onLog(msg);
   }
 
+  // 利用者の発話(音声の項目)を Live 本体に聞き直させ、文字だけで答えさせる(会話には残さない。12/9 未明 Y の「はい」待ち 案3)
+  // 画面の文字起こしは別の仕組みで字を間違えることがある(「上」→「飢え」)が、Live 本体は正しく聞けていた(12/9 未明 家の試し)
+  // 答えの文字か、失敗・3秒で答えがなければ null
+  judgeUtterance(itemId, instructions, timeoutMs = 3000) {
+    return new Promise((resolve) => {
+      if (!itemId) { resolve(null); return; }
+      this.judges = this.judges || {};
+      const tag = `judge_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const timer = setTimeout(() => {
+        delete this.judges[tag];
+        resolve(null);
+      }, timeoutMs);
+      this.judges[tag] = (text) => {
+        clearTimeout(timer);
+        delete this.judges[tag];
+        resolve(text);
+      };
+      const ok = this.sendJson({
+        type: "response.create",
+        response: {
+          conversation: "none",
+          output_modalities: ["text"],
+          instructions,
+          metadata: { judge: tag },
+          input: [{ type: "item_reference", id: itemId }],
+        },
+      });
+      if (!ok) {
+        clearTimeout(timer);
+        delete this.judges[tag];
+        resolve(null);
+      }
+    });
+  }
+
   sessionUpdate() {
     const session = {
       type: "realtime",
@@ -162,9 +197,12 @@ export class OpenAISession {
       case "conversation.item.input_audio_transcription.completed":
         if (ev.transcript) this.h.onTranscript("user", ev.transcript);
         // Y: 返事を作らないあいだ(「はい」待ち)は turnComplete が来ないので、聞き取れた言葉をそのまま渡す
-        if (ev.transcript && this.h.onUserFinal) this.h.onUserFinal(ev.transcript);
+        // 旧(12/8): this.h.onUserFinal(ev.transcript)  12/9 未明: Live 本体に聞き直させるため、音声の項目の番号も渡す
+        if (ev.transcript && this.h.onUserFinal) this.h.onUserFinal(ev.transcript, ev.item_id);
         break;
       case "response.created":
+        // 聞き直し(judgeUtterance)の返事は会話の外なので、ふつうの返事の状態は変えない
+        if (ev.response?.metadata?.judge) break;
         this.respActive = true;
         this.respAudio = false;
         this.respTool = false;
@@ -188,6 +226,17 @@ export class OpenAISession {
         break;
       }
       case "response.done": {
+        const jt = ev.response?.metadata?.judge;
+        if (jt) {
+          const text = (ev.response?.output || [])
+            .flatMap((o) => o.content || [])
+            .map((c) => c.text || c.transcript || "")
+            .join("")
+            .trim();
+          const fn = this.judges && this.judges[jt];
+          if (fn) fn(ev.response?.status === "completed" ? text : null);
+          break;
+        }
         const usage = ev.response?.usage;
         if (usage && this.h.onUsage) this.h.onUsage({ totalTokenCount: usage.total_tokens });
         this.h.onTranscript("turnComplete", "");

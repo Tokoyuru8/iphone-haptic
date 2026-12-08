@@ -32,6 +32,11 @@ export const CHECK_CENTER = 0.5;
 export const LEVEL_TO_GAP_MS = { 3: 1000, 2: 500, 1: 200 };
 export const READY_WORDS = ["はい", "ハイ", "できた", "出来た", "向けた", "オッケー", "OK", "ok", "いいよ"];
 export const READY_ASK_TIMEOUT_MS = 25000;
+// 12/9 未明 レオ(案3): 文字起こしに READY_WORDS がないときは、Live 本体に聞き直させる(0.5〜1秒遅れてよい。正確さ優先)
+export const READY_JUDGE_INSTRUCTIONS =
+  "直前の利用者の発話(音声)を聞いて判定してください。利用者は「スマホを棚に向けたら、はいと言ってください」と言われています。" +
+  "準備ができた・了解・はい、という意味の返事なら YES、いいえ・まだ・待って・関係ない話・雑音・聞き取れない、なら NO。" +
+  "YES か NO の1語だけを出力してください。";
 export const READY_REASK_TEXT = "もう一度お願いします。スマホを棚に向けたら、はいと言ってください";
 const MONITOR_WORDS = ["モニター", "モニタ", "画面", "ディスプレイ", "反射", "映り込み"];
 const NEAR_TEXT = "もう少しです";

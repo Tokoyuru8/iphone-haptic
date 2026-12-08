@@ -30,7 +30,7 @@ import { LOCATOR_MODELS, locate } from "../thesis/locator";
 // 12/8 夜 作り直し(レオ「中間審査と最後の最後まで一緒に」、案1): thesis/yNav.js
 import {
   YNav, buildYPrompt, NAV_SHELF, NAV_PICK, STALE_MS, ERROR_PAUSE_MS, CHECK_DELAY_MS, MODE1_CENTER_RATIO, CHECK_CENTER,
-  LEVEL_TO_GAP_MS, READY_WORDS, READY_ASK_TIMEOUT_MS, READY_REASK_TEXT, GOAL_TEXT, speakAllowed,
+  LEVEL_TO_GAP_MS, READY_WORDS, READY_ASK_TIMEOUT_MS, READY_REASK_TEXT, GOAL_TEXT, speakAllowed, READY_JUDGE_INSTRUCTIONS,
 } from "../thesis/yNav";
 // 旧(12/8 深夜 f5e9d69): import { Y_SELECT_RESULT, yContextText, yArrivedText } from "../thesis/thesisConfig";
 import { Y_SELECT_RESULT, yContextText, yArrivedText, yQuestionText, Y_SLANT_EVERY_MS, Y_SLANT_TEXT } from "../thesis/thesisConfig";
@@ -821,7 +821,10 @@ JSON だけで答えてください:
       const ans = rw.answer;
       // Gemini は「はい」を聞くと返事をしてしまうので聞かない。中間審査の前の版と同じく5秒で始める
       const timedOut = now - rw.t0 > (yListenRef.current ? READY_ASK_TIMEOUT_MS : 5000);
-      if (ans !== null || timedOut) {
+      // 12/9 未明: Live 本体に聞き直しているあいだは待つ(長くても3秒)
+      if (rw.judging) {
+        // 何もしない
+      } else if (ans !== null || timedOut) {
         const yes = !!ans && READY_WORDS.some((w) => ans.includes(w));
         if (yes || rw.asked >= 2) {
           addLog("y", `モード2開始の確認: 答え=${JSON.stringify(ans)} ${yes ? "(はい)" : "(聞き取れず。そのまま始める)"} 待った時間 ${((now - rw.tFirst) / 1000).toFixed(1)}秒`);
@@ -1057,10 +1060,27 @@ JSON だけで答えてください:
             if (yQRef.current.active && !yQRef.current.doneAt) yQRef.current.doneAt = Date.now();
           }
         },
-        onUserFinal: (text) => {
-          if (readyWaitRef.current && readyWaitRef.current.answer === null && yListenRef.current) {
-            readyWaitRef.current.answer = text;
-            addLog("user", `(はい待ち) ${text}`);
+        onUserFinal: (text, itemId) => {
+          const rw0 = readyWaitRef.current;
+          if (rw0 && rw0.answer === null && yListenRef.current && !rw0.judging) {
+            // 旧(12/8 深夜): readyWaitRef.current.answer = text;  文字起こしの字だけで決めていた
+            // 12/9 未明 レオ(案3): 文字起こしに「はい」などがあればすぐ進む。なければ Live 本体に聞き直させる(0.5〜1秒遅れてよい)
+            if (READY_WORDS.some((w) => text.includes(w)) || !session.judgeUtterance) {
+              rw0.answer = text;
+              addLog("user", `(はい待ち) ${text}`);
+              return;
+            }
+            rw0.judging = true;
+            const tj = Date.now();
+            addLog("user", `(はい待ち) ${text} → 文字起こしに「はい」がないので Live 本体に聞き直す`);
+            session.judgeUtterance(itemId, READY_JUDGE_INSTRUCTIONS).then((ans) => {
+              const rw = readyWaitRef.current;
+              if (rw !== rw0) return;
+              rw.judging = false;
+              const yes = !!ans && /YES/i.test(ans) && !/NO/i.test(ans.replace(/YES/gi, ""));
+              addLog("y", `はいの聞き直し: ${JSON.stringify(ans)} ${Date.now() - tj}ms → ${yes ? "はい" : ans === null ? "答えなし(文字起こしのまま)" : "はいではない"}`);
+              rw.answer = yes ? `はい(Live の聞き直し: ${text})` : text;
+            });
             return;
           }
           // B: 案内の途中の話しかけ
