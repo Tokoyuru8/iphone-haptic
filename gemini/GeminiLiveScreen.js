@@ -28,7 +28,7 @@ import { findByExactName, neighborsOf, shelfRelation, hintToward, hintText } fro
 import { LOCATOR_MODELS, locate } from "../thesis/locator";
 import {
   MODE2_AFTER_MS, SHELF_CONFIRM_N, LEVEL_TO_GAP_MS, REPEAT_MS, REPEAT_TEXTS,
-  mode1Guidance, mode2Guidance, Y_HANDOFF_TO_APP, yHandoffToLive,
+  mode1Guidance, mode2Guidance, Y_HANDOFF_TO_APP, yHandoffToLive, shelfToShelf,
 } from "../thesis/yGuide";
 
 // Z の自動の知らせ: 同じ種類を続けて送らない間隔
@@ -216,7 +216,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       if (tgt && asked === tgt && r.targetFound && !st.foundSent) {
         st.foundSent = true;
         foundNow = true;
-        const where = st.arrivedSent ? "" : `目的の棚(棚${tgt.shelf})の前に着いています。目的の商品は上から${tgt.row}段目、左から${tgt.pos}番目のはずです。`;
+        const where = st.arrivedSent ? "" : `目的の棚(棚${tgt.shelf})の前に着いています。目的の商品は上から${tgt.row}段目、左から${tgt.pos}番目のはずです。スマホをホルダーから外して棚に向けるよう伝えてください(もう手に持っていれば不要)。`;
         st.arrivedSent = true;
         st.lastShelf = tgt.shelf;
         st.lastShelfAt = now;
@@ -234,7 +234,14 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         } else if (v.shelf !== st.lastShelf && now - (st.lastShelfAt || 0) > SHELF_EVENT_COOLDOWN_MS) {
           st.lastShelf = v.shelf;
           st.lastShelfAt = now;
-          const rel = tgt ? shelfRelation(v.shelf, tgt.shelf) : "";
+          // 旧(12/8): const rel = tgt ? shelfRelation(v.shelf, tgt.shelf) : "";(「目的の棚は右へ1つ先」など、棚から見た向き)
+          // 12/8 夜 レオ: モード1はスマホをカートに付けて右向き(中間審査と同じ)。中間審査と同じ言い方(カートの動き)を添える
+          // まだ目的の棚に着いていなければモード1の言い方、着いたあと(手に持って別の棚が映った)は棚から見た向き
+          let rel = "";
+          if (tgt) {
+            const g = st.arrivedSent ? shelfToShelf(v.shelf, tgt.shelf) : mode1Guidance(v.shelf, tgt.shelf);
+            rel = g && g.text ? `中間審査の案内なら「${g.text}」` : "";
+          }
           sendEvent(`[システム] 利用者は今、棚${v.shelf}の前にいます。${rel ? `${rel}です。` : ""}`, "auto");
         }
       }
