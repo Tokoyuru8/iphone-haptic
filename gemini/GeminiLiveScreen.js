@@ -24,7 +24,7 @@ import {
   SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction,
 } from "../thesis/thesisConfig";
 import { findByExactName, neighborsOf, shelfRelation } from "../thesis/storeDb";
-import { LOCATOR_MODELS, locate, boxWhere } from "../thesis/locator";
+import { LOCATOR_MODELS, locate } from "../thesis/locator";
 
 // Z の自動の知らせ: 同じ種類を続けて送らない間隔
 const SHELF_EVENT_COOLDOWN_MS = 8000;
@@ -157,7 +157,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     }
     setTarget(p);
     targetRef.current = p;
-    locStateRef.current = { ...locStateRef.current, arrivedSent: false, foundSent: false };
+    // 商品が決まったら、次の位置推定で「今どの棚の前か・目的の棚はどっちか」を改めて送る(12/8: 決まる前と同じ棚だと送っていなかった)
+    locStateRef.current = { ...locStateRef.current, arrivedSent: false, foundSent: false, lastShelf: null, lastShelfAt: 0 };
     addLog("select", `${p.name} 棚${p.shelf} ${p.row}段 ${p.pos}番`);
     pushLine(`[目的] ${p.name}(棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目)`);
     const nb = neighborsOf(p).map((x) => x.name).join("、");
@@ -201,8 +202,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       // 目的の商品が映った
       if (tgt && r.targetFound && !st.foundSent) {
         st.foundSent = true;
-        const w = boxWhere(r.targetBox);
-        sendEvent(`[システム] 目的の商品がカメラの${w || "画面"}に映っています。手元の案内を始めてください。`, "auto");
+        // 旧(12/8): 枠の位置(「画面の右」など)も添えていた。1回目の試しで左端に映っていたのに「右」と返り、利用者を逆へ動かしたので外す
+        // 位置は映像を見て Live が判断する。枠は log の locate に残す
+        sendEvent("[システム] 目的の商品がカメラに映っています。映像で位置を確かめて、手元の案内を始めてください。", "auto");
       }
       // カートが斜め(2回続けて同じ向きなら)
       const side = r.nearerSide === "LEFT" || r.nearerSide === "RIGHT" ? r.nearerSide : "";

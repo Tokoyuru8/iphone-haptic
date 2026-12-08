@@ -78,6 +78,8 @@ export class OpenAISession {
   connect() {
     this.closedByUser = false;
     this.ready = false;
+    this.respActive = false;
+    this.pendingResponse = false;
     this.h.onStatus(this.reconnectCount > 0 ? "つなぎ直し中..." : "接続中...");
     // React Native の WebSocket は3つ目の引数でヘッダーを付けられる
     const ws = new WebSocket(OPENAI_WS_URL, null, {
@@ -146,6 +148,7 @@ export class OpenAISession {
         if (ev.transcript) this.h.onTranscript("user", ev.transcript);
         break;
       case "response.created":
+        this.respActive = true;
         this.respAudio = false;
         this.respTool = false;
         break;
@@ -171,6 +174,13 @@ export class OpenAISession {
         const usage = ev.response?.usage;
         if (usage && this.h.onUsage) this.h.onUsage({ totalTokenCount: usage.total_tokens });
         this.h.onTranscript("turnComplete", "");
+        this.respActive = false;
+        // 返事の途中で来た知らせは、返事が終わってから答えさせる(12/8 conversation_already_has_active_response の対策)
+        if (this.pendingResponse) {
+          this.pendingResponse = false;
+          this.sendJson({ type: "response.create" });
+          break;
+        }
         // 振動の関数だけ呼んで音声の案内がなかったときは、続きを話してもらう
         if (this.respTool && !this.respAudio && ev.response?.status === "completed") {
           this.sendJson({ type: "response.create" });
@@ -215,7 +225,10 @@ export class OpenAISession {
       type: "conversation.item.create",
       item: { type: "message", role: "system", content: [{ type: "input_text", text }] },
     });
-    if (ok) this.sendJson({ type: "response.create" });
+    if (ok) {
+      if (this.respActive) this.pendingResponse = true;
+      else this.sendJson({ type: "response.create" });
+    }
     return ok;
   }
 
