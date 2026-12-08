@@ -68,6 +68,33 @@ export function voteShelf(names) {
   return best ? { ...best, total } : null;
 }
 
+// 映っている商品(DB の名前)から、目的の商品への向きを推す(12/8 夜 レオ「何段目と言われても分からない。
+// 今どこの商品が見えているから、もう少し上だな、と推測して言ってほしい」)
+// 目的と同じ棚の商品が2つ以上映っているときだけ。映っている商品の段・列の平均を画面の真ん中とみなす
+// 返り値 { dRow, dPos, seen: [名前…] }(dRow が負なら上、dPos が正なら右)か null
+export function hintToward(names, target) {
+  if (!target) return null;
+  const seen = [];
+  for (const nm of names || []) {
+    const p = findByExactName(nm);
+    if (p && p.shelf === target.shelf && p.name !== target.name && !seen.includes(p)) seen.push(p);
+  }
+  if (seen.length < 2) return null;
+  const avg = (k) => seen.reduce((a, p) => a + p[k], 0) / seen.length;
+  return { dRow: target.row - avg("row"), dPos: target.pos - avg("pos"), seen: seen.map((p) => p.name) };
+}
+
+// 向きを言葉にする(Live への知らせ用)。ほぼ真ん中なら ""
+export function hintText(h) {
+  if (!h) return "";
+  const v = Math.round(Math.abs(h.dRow));
+  const s = Math.round(Math.abs(h.dPos));
+  const parts = [];
+  if (v >= 1) parts.push(`${v}段くらい${h.dRow < 0 ? "上" : "下"}`);
+  if (s >= 1) parts.push(`${s}個分くらい${h.dPos > 0 ? "右" : "左"}`);
+  return parts.length ? parts.join("、") : "今映っている範囲の真ん中あたり";
+}
+
 // 今の棚から目的の棚への向き(利用者に伝えるためではなく、Live への知らせに添える)
 export function shelfRelation(cur, target) {
   const a = SHELF_LAYOUT[cur];

@@ -23,11 +23,12 @@ import {
   STAGES, ASK_TARGET_AFTER_MS, ASK_TARGET_TEXT, LOCATE_EVERY_N_FRAMES,
   SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction,
 } from "../thesis/thesisConfig";
-import { findByExactName, neighborsOf, shelfRelation } from "../thesis/storeDb";
+import { findByExactName, neighborsOf, shelfRelation, hintToward, hintText } from "../thesis/storeDb";
 import { LOCATOR_MODELS, locate } from "../thesis/locator";
 
 // Z の自動の知らせ: 同じ種類を続けて送らない間隔
 const SHELF_EVENT_COOLDOWN_MS = 8000;
+const HINT_EVENT_COOLDOWN_MS = 6000;
 const SLANT_EVENT_COOLDOWN_MS = 15000;
 // 棚を決めるのに必要な票(読めた商品の数と、その中で一番多い棚の割合)
 const SHELF_MIN_TOTAL = 2;
@@ -214,6 +215,16 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
           st.lastShelfAt = now;
           const rel = tgt ? shelfRelation(v.shelf, tgt.shelf) : "";
           sendEvent(`[システム] 利用者は今、棚${v.shelf}の前にいます。${rel ? `${rel}です。` : ""}`, "auto");
+        }
+      }
+      // 目的の棚の前で、まだ目的の商品が映っていないとき: 映っている商品から目的への向きを知らせる(言い方が変わったときだけ)
+      if (tgt && !st.foundSent && !r.targetFound) {
+        const h = hintToward(r.products, tgt);
+        const ht = hintText(h);
+        if (ht && ht !== st.lastHint && now - (st.lastHintAt || 0) > HINT_EVENT_COOLDOWN_MS) {
+          st.lastHint = ht;
+          st.lastHintAt = now;
+          sendEvent(`[システム] 今映っている商品(${h.seen.slice(0, 2).join("、")}など)から見て、目的の商品は${ht}にあるはずです。カメラを向ける向きか、手を動かす向きで伝えてください。`, "auto");
         }
       }
       // カートが斜め(2回続けて同じ向きなら)
