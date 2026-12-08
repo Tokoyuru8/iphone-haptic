@@ -16,13 +16,13 @@ import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
 import PcUploadBox from "../upload/PcUploadBox";
 import {
   OPENAI_VISION_MODEL, GEMINI_VISION_MODELS, BENCH_WIDTH, BENCH_JPEG_QUALITY,
-  INTERVAL_CHOICES_S, SHOTS_CHOICES, buildBenchPrompt,
+  INTERVAL_CHOICES_S, SHOTS_CHOICES, buildBenchPrompt, slantFromGaps,
 } from "./visionConfig";
 
 const KEEP_AWAKE_TAG = "auto-bench";
 const HEADER = [
   "label", "shot", "time", "model", "ms", "ok", "n_products", "target_found",
-  "box_w", "box_h", "text_readable", "nearer_side", "in_tokens", "out_tokens", "image", "products", "error",
+  "box_w", "box_h", "text_readable", "gap_left", "gap_right", "slant", "in_tokens", "out_tokens", "image", "products", "error",
 ].join("\t");
 
 function stamp(d) {
@@ -44,7 +44,7 @@ function toRow(label, shot, model, r, imageName) {
     products.length, j.target_found === true ? 1 : 0,
     box ? (box[2] - box[0]).toFixed(3) : "", box ? (box[3] - box[1]).toFixed(3) : "",
     j.text_readable === true ? 1 : j.text_readable === false ? 0 : "",
-    clean(j.nearer_side), r.inTokens ?? "", r.outTokens ?? "", imageName,
+    clean(j.gap_left), clean(j.gap_right), slantFromGaps(j.gap_left, j.gap_right).side, r.inTokens ?? "", r.outTokens ?? "", imageName,
     clean(products.map((p) => p?.name).join(" / ")), clean(r.error),
   ].join("\t");
 }
@@ -176,7 +176,7 @@ export default function AutoBenchScreen() {
           pushLine(
             `${i} ${models[k].name}: ${(r.ms / 1000).toFixed(2)}秒 ` +
             (r.ok
-              ? `商品${(j.products || []).length}個 目的${j.target_found ? "あり" : "なし"} 文字${j.text_readable ? "読める" : "読めない"} ${j.nearer_side || ""}`
+              ? `商品${(j.products || []).length}個 目的${j.target_found ? "あり" : "なし"} 文字${j.text_readable ? "読める" : "読めない"} ${slantFromGaps(j.gap_left, j.gap_right).side}`
               : `失敗 ${r.error}`),
           );
         });

@@ -3,7 +3,7 @@
 // 映っている商品を DB の名前で答えさせる → 多数決で「今どの棚の前か」を決める
 // 速さ・正確さでどのモデルを使うかは 12/9 に自動で測る画面で決める。それまでは画面で選ぶ
 import { askOpenAI, askGemini } from "../bench/visionClients";
-import { OPENAI_VISION_MODEL, GEMINI_VISION_MODELS } from "../bench/visionConfig";
+import { OPENAI_VISION_MODEL, GEMINI_VISION_MODELS, SLANT_QUESTION, slantFromGaps } from "../bench/visionConfig";
 import { PRODUCTS, voteShelf } from "./storeDb";
 
 export const LOCATOR_MODELS = [
@@ -21,10 +21,10 @@ ${target}
 1. products: 写真に映っている商品のうち、下の一覧にあるものを、一覧の名前そのまま(1文字も変えずに)全部。自信がないものは入れない。
 2. target_found: 目的の商品が映っていれば true。
 3. target_box: 目的の商品の枠 [左, 上, 右, 下](写真の左上が0、右下が1)。映っていなければ null。
-4. nearer_side: 棚の左側の方がカメラに近ければ "LEFT"、右側の方が近ければ "RIGHT"、ほぼ正面なら "STRAIGHT"。
+4. gap_left, gap_right: ${SLANT_QUESTION}
 
 JSON だけで答えてください:
-{"products":["..."],"target_found":false,"target_box":null,"nearer_side":"STRAIGHT"}
+{"products":["..."],"target_found":false,"target_box":null,"gap_left":0.3,"gap_right":0.3}
 
 一覧:
 ${NAME_LIST}`;
@@ -50,7 +50,11 @@ export async function locate(modelId, keys, targetName, base64Jpeg) {
     vote: voteShelf(products),
     targetFound: j.target_found === true,
     targetBox: box,
-    nearerSide: typeof j.nearer_side === "string" ? j.nearer_side : "",
+    // 旧(12/8): nearerSide: j.nearer_side(モデルに左右を直接聞いていた)
+    ...(() => {
+      const s = slantFromGaps(j.gap_left, j.gap_right);
+      return { nearerSide: s.side, slantRatio: s.ratio, gaps: [j.gap_left ?? null, j.gap_right ?? null] };
+    })(),
   };
 }
 

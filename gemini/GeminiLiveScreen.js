@@ -181,7 +181,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         return;
       }
       const v = r.vote;
-      addLog("locate", `t=${tSec} ${r.ms}ms vote=${v ? `${v.shelf}:${v.votes}/${v.total}` : "-"} found=${r.targetFound} box=${JSON.stringify(r.targetBox)} side=${r.nearerSide} products=${r.products.join("|")}`);
+      addLog("locate", `t=${tSec} ${r.ms}ms vote=${v ? `${v.shelf}:${v.votes}/${v.total}` : "-"} found=${r.targetFound} box=${JSON.stringify(r.targetBox)} side=${r.nearerSide} gaps=${JSON.stringify(r.gaps)} ratio=${r.slantRatio ? r.slantRatio.toFixed(2) : "-"} products=${r.products.join("|")}`);
       setLocInfo(`${v ? `棚${v.shelf}(${v.votes}/${v.total})` : "棚?"}　${r.targetFound ? "目的あり" : ""}　${r.nearerSide}　${r.ms}ms`);
       const st = locStateRef.current;
       const now = Date.now();
