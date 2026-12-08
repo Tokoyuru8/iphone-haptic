@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View, TextInput, Pressable, Switch, Share, ScrollView } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import { File } from "expo-file-system";
+import { File, Paths } from "expo-file-system";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { loadApiKey, saveApiKey, deleteApiKey, maskKey } from "./apiKeyStore";
 import { LiveSession } from "./liveSession";
 import { OpenAISession } from "./openaiSession";
@@ -15,6 +16,17 @@ import {
   FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, LIVE_MODEL,
   INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE, OPENAI_NOISE_REDUCTION, PLAYBACK_GAIN,
 } from "./liveConfig";
+
+// 開始してからこの時間は停止ボタンに反応しない(開始を2回押して、2回目が停止になるのを防ぐ)
+const STOP_GUARD_MS = 2000;
+const KEEP_AWAKE_TAG = "gemini-live";
+// 試行の区間を記録するボタン(ロードマップ: 通しでやって区間ごとに測る)
+const MARKS = ["棚に着いた", "商品を取った", "打ち切り"];
+
+function stamp(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
 
 const PROVIDERS = {
   gemini: { label: "Gemini", model: LIVE_MODEL },
@@ -36,6 +48,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
   const [useVibrate, setUseVibrate] = useState(false);
   const [useInstruction, setUseInstruction] = useState(true);
   const [proactiveVideo, setProactiveVideo] = useState(false);
+  const [subjectId, setSubjectId] = useState("");
+  const [logFileName, setLogFileName] = useState("");
 
   const cameraRef = useRef(null);
   const sessionRef = useRef(null);
@@ -45,6 +59,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
   const capturingRef = useRef(false);
   const startTimeRef = useRef(0);
   const logRef = useRef([]); // 書き出し用の全ログ
+  const logFileRef = useRef(null); // iPhone の中に自動で保存するファイル
+  const startingRef = useRef(false); // 開始の処理の途中か(二重に開始しない)
   const geminiLineRef = useRef("");
   const userLineRef = useRef("");
   const useVibrateRef = useRef(useVibrate);
@@ -68,6 +84,24 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
   };
 
   const pushLine = (text) => setLines((prev) => [...prev.slice(-30), text]);
+
+  // ログを iPhone の中に保存する(「ログを書き出す」を押し忘れても残る。ファイル アプリの「このiPhone内 > iphone-haptic」から見られる)
+  const saveLog = () => {
+    if (!logFileRef.current) return;
+    try {
+      logFileRef.current.write(["time_s\tkind\ttext", ...logRef.current].join("\n"));
+    } catch (e) {
+      // 保存に失敗しても試行は止めない
+    }
+  };
+
+  // 区間のボタン
+  const mark = (label) => {
+    if (!sessionRef.current) return;
+    addLog("mark", label);
+    pushLine(`[${((Date.now() - startTimeRef.current) / 1000).toFixed(1)}秒] ${label}`);
+    saveLog();
+  };
 
   const onSaveKey = async () => {
     if (!keyInput.trim()) return;
@@ -105,7 +139,16 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
   };
 
   const start = async () => {
-    if (!apiKey) return;
+    if (!apiKey || startingRef.current || sessionRef.current) return;
+    startingRef.current = true;
+    try {
+      await startInner();
+    } finally {
+      startingRef.current = false;
+    }
+  };
+
+  const startInner = async () => {
     if (!camPerm?.granted) {
       const r = await requestCamPerm();
       if (!r.granted) {
@@ -121,8 +164,18 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     geminiLineRef.current = "";
     userLineRef.current = "";
     startTimeRef.current = Date.now();
+    const sid = subjectId.trim() || "noid";
+    const fileName = `live_${sid}_${stamp(new Date())}.tsv`;
+    try {
+      logFileRef.current = new File(Paths.document, fileName);
+      logFileRef.current.create({ overwrite: true });
+      setLogFileName(fileName);
+    } catch (e) {
+      logFileRef.current = null;
+      setLogFileName("(保存できない)");
+    }
     const P = PROVIDERS[provider];
-    addLog("start", `provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}`);
+    addLog("start", `subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}`);
 
     const audio = new LiveAudio();
     audioRef.current = audio;
@@ -190,6 +243,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     }
 
     session.connect();
+    // 試行中は画面を消さない(ロックされるとカメラが止まる)
+    activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
     frameTimerRef.current = setInterval(captureFrame, FRAME_INTERVAL_MS);
     clockRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000)), 1000);
     setRunning(true);
@@ -203,15 +258,25 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     clockRef.current = null;
     if (sessionRef.current) {
       addLog("stop", reason);
+      saveLog();
       sessionRef.current.close();
       sessionRef.current = null;
     }
+    try { deactivateKeepAwake(KEEP_AWAKE_TAG); } catch (_) {}
     if (audioRef.current) {
       await audioRef.current.stop();
       audioRef.current = null;
     }
     setRunning(false);
     if (onStopped) onStopped();
+  };
+
+  const onPressStop = () => {
+    if (Date.now() - startTimeRef.current < STOP_GUARD_MS) {
+      addLog("log", "停止ボタン(開始から2秒以内なので無視)");
+      return;
+    }
+    stopAll("停止ボタン");
   };
 
   const shareLog = () => {
@@ -245,13 +310,38 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
         {mmss}　送った画像 {framesSent}枚　つなぎ直し {reconnects}回　トークン {tokens}
       </Text>
 
+      <View style={styles.row}>
+        <Text style={styles.label}>被験者 ID</Text>
+        <TextInput
+          style={[styles.input, styles.subjectInput]}
+          value={subjectId}
+          onChangeText={setSubjectId}
+          placeholder="例: P01"
+          placeholderTextColor="#777"
+          autoCapitalize="characters"
+          autoCorrect={false}
+          editable={!running}
+        />
+      </View>
+
       <Pressable
         style={[styles.bigBtn, running ? styles.stopBtn : styles.startBtn, !apiKey && styles.disabled]}
-        onPress={running ? () => stopAll("停止ボタン") : start}
+        onPress={running ? onPressStop : start}
         disabled={!apiKey}
       >
         <Text style={styles.bigBtnText}>{running ? "停止" : "開始"}</Text>
       </Pressable>
+
+      {running && (
+        <View style={styles.markRow}>
+          {MARKS.map((m) => (
+            <Pressable key={m} style={[styles.markBtn, m === "打ち切り" && styles.markBtnAbort]} onPress={() => mark(m)}>
+              <Text style={styles.markText}>{m}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {logFileName ? <Text style={styles.info}>ログの保存先: {logFileName}</Text> : null}
 
       <View style={styles.transcript}>
         {lines.map((l, i) => (
@@ -327,5 +417,10 @@ const styles = StyleSheet.create({
   smallBtn: { backgroundColor: "#0f3460", paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, alignItems: "center", marginVertical: 4 },
   smallBtnText: { color: "#fff", fontSize: 14 },
   keyBox: { marginTop: 12, borderTopWidth: 1, borderTopColor: "#333", paddingTop: 8 },
+  subjectInput: { flex: 1, marginLeft: 12 },
+  markRow: { flexDirection: "row", gap: 6, marginBottom: 8 },
+  markBtn: { flex: 1, backgroundColor: "#0f3460", paddingVertical: 14, borderRadius: 8, alignItems: "center" },
+  markBtnAbort: { backgroundColor: "#8a3b12" },
+  markText: { color: "#fff", fontSize: 14, fontWeight: "bold" },
   input: { backgroundColor: "#16213e", color: "#fff", borderRadius: 6, padding: 10, marginVertical: 6 },
 });
