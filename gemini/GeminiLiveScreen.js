@@ -13,7 +13,7 @@ import { OpenAISession } from "./openaiSession";
 import { LiveAudio } from "./liveAudio";
 import {
   FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, LIVE_MODEL,
-  INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE,
+  INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE, OPENAI_NOISE_REDUCTION, PLAYBACK_GAIN,
 } from "./liveConfig";
 
 const PROVIDERS = {
@@ -122,7 +122,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     userLineRef.current = "";
     startTimeRef.current = Date.now();
     const P = PROVIDERS[provider];
-    addLog("start", `provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo}`);
+    addLog("start", `provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}`);
 
     const audio = new LiveAudio();
     audioRef.current = audio;

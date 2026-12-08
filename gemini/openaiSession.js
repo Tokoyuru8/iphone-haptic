@@ -10,6 +10,9 @@ import {
   OPENAI_VOICE,
   OPENAI_SAMPLE_RATE,
   OPENAI_TRANSCRIBE_MODEL,
+  OPENAI_TRANSCRIBE_LANGUAGE,
+  OPENAI_TRANSCRIBE_PROMPT,
+  OPENAI_NOISE_REDUCTION,
   OPENAI_IMAGE_DETAIL,
   OPENAI_VIBRATE_TOOL,
   SYSTEM_INSTRUCTION,
@@ -44,7 +47,13 @@ export class OpenAISession {
       audio: {
         input: {
           format: { type: "audio/pcm", rate: OPENAI_SAMPLE_RATE },
-          transcription: { model: OPENAI_TRANSCRIBE_MODEL },
+          // 旧(2026-12-08 初版): transcription: { model: OPENAI_TRANSCRIBE_MODEL },
+          transcription: {
+            model: OPENAI_TRANSCRIBE_MODEL,
+            language: OPENAI_TRANSCRIBE_LANGUAGE,
+            prompt: OPENAI_TRANSCRIBE_PROMPT,
+          },
+          noise_reduction: OPENAI_NOISE_REDUCTION ? { type: OPENAI_NOISE_REDUCTION } : null,
           // 話し終わったら返事をする。利用者が話し始めたら返事を止める(公式の既定値)
           turn_detection: {
             type: "server_vad",

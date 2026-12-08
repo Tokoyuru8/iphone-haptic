@@ -88,6 +88,12 @@ export const OPENAI_SAMPLE_RATE = 24000;
 // 公式のおすすめの声は marin と cedar
 export const OPENAI_VOICE = "marin";
 export const OPENAI_TRANSCRIBE_MODEL = "gpt-4o-transcribe";
+// 文字起こしの言語とヒント(画面に出る文字だけに効く。ChatGPT 本体は音を直接聞いている)
+export const OPENAI_TRANSCRIBE_LANGUAGE = "ja";
+export const OPENAI_TRANSCRIBE_PROMPT = "スーパーでの買い物。商品名(洗剤、食品、飲み物など)や「右」「左」「何段目」が出てくる。";
+// 雑音を消す処理(ChatGPT 本体が聞く音に効く)。"far_field": 口から離れたマイク(胸やカートの iPhone)、
+// "near_field": 口の近くのマイク(イヤホンのマイクなど)、null: 切る。12/9 に試して決める
+export const OPENAI_NOISE_REDUCTION = "far_field";
 // 画像の細かさ: auto(既定) / low / high
 export const OPENAI_IMAGE_DETAIL = "auto";
 // 振動の関数(OpenAI の形)

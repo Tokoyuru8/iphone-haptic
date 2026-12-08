@@ -49,6 +49,19 @@ function resample(float32, fromRate, toRate) {
   const outLen = Math.round((float32.length * toRate) / fromRate);
   const out = new Float32Array(outLen);
   const ratio = fromRate / toRate;
+  // 2026-12-08: 間引くとき(48kHz → 24kHz など)は、間引く幅の中の音を平均してから取る。
+  // ただ間を取るだけだと高い音が折り返して音がにごり、聞き間違いが増える(レオが実機で、容量確認の音声認識より悪いと確認)
+  if (ratio > 1) {
+    for (let i = 0; i < outLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(Math.floor((i + 1) * ratio), float32.length);
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += float32[j];
+      out[i] = end > start ? sum / (end - start) : float32[Math.min(start, float32.length - 1)];
+    }
+    return out;
+  }
+  // 増やすとき(24kHz → 48kHz など、再生側)は、今までどおり隣どうしを結んで間を埋める
   for (let i = 0; i < outLen; i++) {
     const x = i * ratio;
     const i0 = Math.floor(x);
