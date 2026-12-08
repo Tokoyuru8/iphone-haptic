@@ -20,7 +20,7 @@ import {
 
 export class OpenAISession {
   // handlers: LiveSession と同じ { onStatus, onAudio, onInterrupted, onTranscript, onToolCall, onLog, onUsage, onGiveUp }
-  // options: { useInstruction, useVibrateTool }
+  // options: { useInstruction, useVibrateTool, instructionText, extraTools }(意味は LiveSession と同じ。extraTools は OpenAI の形)
   constructor(apiKey, handlers, options) {
     this.apiKey = apiKey;
     this.h = handlers;
@@ -69,8 +69,9 @@ export class OpenAISession {
       },
     };
     // 旧: if (this.opt.useInstruction) session.instructions = SYSTEM_INSTRUCTION;  視覚障がいの前提は常に送る(12/8)
-    session.instructions = buildInstruction(this.opt.useInstruction);
-    if (this.opt.useVibrateTool) session.tools = [OPENAI_VIBRATE_TOOL];
+    session.instructions = this.opt.instructionText || buildInstruction(this.opt.useInstruction);
+    const tools = [...(this.opt.useVibrateTool ? [OPENAI_VIBRATE_TOOL] : []), ...(this.opt.extraTools || [])];
+    if (tools.length) session.tools = tools;
     return { type: "session.update", session };
   }
 
@@ -159,10 +160,10 @@ export class OpenAISession {
         this.respTool = true;
         let args = {};
         try { args = JSON.parse(ev.arguments || "{}"); } catch (_) {}
-        if (this.h.onToolCall) this.h.onToolCall(ev.name, args);
+        const r = this.h.onToolCall ? this.h.onToolCall(ev.name, args) : null;
         this.sendJson({
           type: "conversation.item.create",
-          item: { type: "function_call_output", call_id: ev.call_id, output: JSON.stringify({ result: "ok" }) },
+          item: { type: "function_call_output", call_id: ev.call_id, output: JSON.stringify(r && typeof r === "object" ? r : { result: "ok" }) },
         });
         break;
       }
@@ -206,6 +207,16 @@ export class OpenAISession {
         ],
       },
     });
+  }
+
+  // アプリからの知らせ(きっかけ)を、システムからの知らせとして会話に足し、返事をさせる(公式 client-events)
+  sendText(text) {
+    const ok = this.sendJson({
+      type: "conversation.item.create",
+      item: { type: "message", role: "system", content: [{ type: "input_text", text }] },
+    });
+    if (ok) this.sendJson({ type: "response.create" });
+    return ok;
   }
 
   close() {

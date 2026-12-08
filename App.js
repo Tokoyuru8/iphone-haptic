@@ -768,6 +768,10 @@ export default function App() {
         <Pressable style={[styles.screenBtn, screen === "live" && styles.modeBtnActive]} onPress={() => setScreen("live")}>
           <Text style={[styles.modeBtnText, screen === "live" && styles.modeBtnTextActive]}>Gemini Live</Text>
         </Pressable>
+        {/* 2026-12-08: 修論本審査版(Live に DB を渡す X / きっかけも送る Z)。Gemini Live のタブは比較の条件なので変えない */}
+        <Pressable style={[styles.screenBtn, screen === "thesis" && styles.modeBtnActive]} onPress={() => setScreen("thesis")}>
+          <Text style={[styles.modeBtnText, screen === "thesis" && styles.modeBtnTextActive]}>修論本審査版</Text>
+        </Pressable>
         <Pressable style={[styles.screenBtn, screen === "bench" && styles.modeBtnActive]} onPress={() => setScreen("bench")}>
           <Text style={[styles.modeBtnText, screen === "bench" && styles.modeBtnTextActive]}>自動で測る</Text>
         </Pressable>
@@ -777,9 +781,11 @@ export default function App() {
         <View style={styles.liveWrap}>
           <AutoBenchScreen />
         </View>
-      ) : screen === "live" ? (
+      ) : screen === "live" || screen === "thesis" ? (
         <View style={styles.liveWrap}>
           <GeminiLiveScreen
+            key={screen}
+            variant={screen === "thesis" ? "thesis" : "alone"}
             onVibrate={(pattern) => vibratePattern(pattern, 1.0)}
             onStopped={restoreSpeechAudioCategory}
           />

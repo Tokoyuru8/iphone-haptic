@@ -14,7 +14,9 @@ import {
 
 export class LiveSession {
   // handlers: { onStatus, onAudio, onInterrupted, onTranscript, onToolCall, onLog, onUsage }
-  // options: { useInstruction, useVibrateTool, proactiveVideo }
+  // options: { useInstruction, useVibrateTool, proactiveVideo, instructionText, extraTools }
+  //   instructionText: 指示文を丸ごと差し替える(修論本審査版。Live 単体のタブでは使わない)
+  //   extraTools: 足す関数(functionDeclarations の配列)
   constructor(apiKey, handlers, options) {
     this.apiKey = apiKey;
     this.h = handlers;
@@ -46,10 +48,13 @@ export class LiveSession {
       inputAudioTranscription: {},
     };
     // 旧: useInstruction のときだけ SYSTEM_INSTRUCTION を送っていた。視覚障がいの前提は常に送る(12/8)
-    setup.systemInstruction = { parts: [{ text: buildInstruction(this.opt.useInstruction) }] };
-    if (this.opt.useVibrateTool) {
-      setup.tools = [VIBRATE_TOOL];
-    }
+    const text = this.opt.instructionText || buildInstruction(this.opt.useInstruction);
+    setup.systemInstruction = { parts: [{ text }] };
+    const decls = [
+      ...(this.opt.useVibrateTool ? VIBRATE_TOOL.functionDeclarations : []),
+      ...(this.opt.extraTools || []),
+    ];
+    if (decls.length) setup.tools = [{ functionDeclarations: decls }];
     if (this.opt.proactiveVideo) {
       // 映像が変わって手助けが要るときに、話しかけられなくても話す(既定はオフ。1枚ごとに生成が走りうるので料金が増える)
       setup.proactivity = { proactiveVideo: true };
@@ -138,9 +143,11 @@ export class LiveSession {
     if (msg.toolCall) {
       const calls = msg.toolCall.functionCalls || [];
       const responses = calls.map((c) => {
-        if (this.h.onToolCall) this.h.onToolCall(c.name, c.args || {});
-        // SILENT: 振動を鳴らしたことについて Gemini に話させない
-        return { id: c.id, name: c.name, response: { result: "ok", scheduling: "SILENT" } };
+        const r = this.h.onToolCall ? this.h.onToolCall(c.name, c.args || {}) : null;
+        // 既定は SILENT: 振動を鳴らしたことについて Gemini に話させない。
+        // 画面側が返事を返したとき(例: 商品を決めた → DB の場所)はそれを渡す
+        const response = r && typeof r === "object" ? r : { result: "ok", scheduling: "SILENT" };
+        return { id: c.id, name: c.name, response };
       });
       this.sendJson({ toolResponse: { functionResponses: responses } });
     }
@@ -185,6 +192,13 @@ export class LiveSession {
 
   sendFrame(base64Jpeg) {
     return this.sendJson({ realtimeInput: { video: { data: base64Jpeg, mimeType: "image/jpeg" } } });
+  }
+
+  // アプリからの知らせ(きっかけ)を文字で送る。会話の履歴に順番どおり足し、返事を促す(公式 Live API の clientContent)
+  sendText(text) {
+    return this.sendJson({
+      clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true },
+    });
   }
 
   clearTimers() {

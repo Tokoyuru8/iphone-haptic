@@ -1,0 +1,75 @@
+// 修論本審査版: 店の商品 DB(2026-12-08)
+// 元: speech-rec の meu_banco3_reo_saito.db(本番用、11/04〜)の棚1〜7、206件を data/products.json に書き出したもの
+// 段(row)は上から1、2、…。列(pos)は棚を正面に見て左から1、2、…(speech-rec navigation_fixing.py と同じ数え方)
+import PRODUCTS_JSON from "./data/products.json";
+
+export const PRODUCTS = PRODUCTS_JSON.products;
+
+// 棚の並び(speech-rec navigation_fixing.py の SHELF_LAYOUT と、そのコメントの実測から)
+//   A列: 正面から見て左から 4・3・モニター・2・1
+//   B列: そちらを正面に見て左から 7・6・5。A列と通路を挟んで向かい合う。棚3・4は棚5・6のほぼ向かい
+//   棚2の正面から棚5の正面まで約2.8m(2026-07-10 メジャー実測、当時の棚番号は 2→9)
+export const SHELF_LAYOUT = {
+  4: { side: "A", idx: 0 },
+  3: { side: "A", idx: 1 },
+  2: { side: "A", idx: 2 },
+  1: { side: "A", idx: 3 },
+  7: { side: "B", idx: 0 },
+  6: { side: "B", idx: 1 },
+  5: { side: "B", idx: 2 },
+};
+
+export const LAYOUT_TEXT = `店の棚の並び(研究室の模擬スーパー):
+- 通路の片側(A列)に、正面から見て左から 棚4・棚3・(モニター)・棚2・棚1 が並ぶ。
+- 通路の反対側(B列)に、そちらを正面に見て左から 棚7・棚6・棚5 が並ぶ。A列と通路を挟んで向かい合っている。棚3・棚4は棚5・棚6のほぼ向かい。
+- 棚2の正面から棚5の正面までは約2.8m。
+- 段は上から1段目、2段目…と数える。列は棚を正面に見て左から1番目、2番目…と数える。`;
+
+// 指示文に入れる商品一覧(1行1商品)
+export function productListText() {
+  return PRODUCTS.map((p) => `棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目: ${p.name}`).join("\n");
+}
+
+export function findByExactName(name) {
+  if (!name) return null;
+  const n = name.trim();
+  return PRODUCTS.find((p) => p.name === n) || PRODUCTS.find((p) => p.name.toLowerCase() === n.toLowerCase()) || null;
+}
+
+// 同じ棚で、左右・上下に隣り合う商品(取り違えを防ぐために伝える)
+export function neighborsOf(item) {
+  if (!item) return [];
+  return PRODUCTS.filter(
+    (p) => p.shelf === item.shelf && p !== item &&
+      ((p.row === item.row && Math.abs(p.pos - item.pos) === 1) || (p.pos === item.pos && Math.abs(p.row - item.row) === 1)),
+  );
+}
+
+// VLM が読んだ商品名の一覧から、多数決で「今どの棚の前か」を決める
+// names: 読めた名前の配列(DB の名前そのものを答えさせる)。返り値 { shelf, votes, total } か null
+export function voteShelf(names) {
+  const count = {};
+  let total = 0;
+  for (const nm of names || []) {
+    const p = findByExactName(nm);
+    if (!p) continue;
+    count[p.shelf] = (count[p.shelf] || 0) + 1;
+    total += 1;
+  }
+  let best = null;
+  for (const [s, c] of Object.entries(count)) {
+    if (!best || c > best.votes) best = { shelf: Number(s), votes: c };
+  }
+  return best ? { ...best, total } : null;
+}
+
+// 今の棚から目的の棚への向き(利用者に伝えるためではなく、Live への知らせに添える)
+export function shelfRelation(cur, target) {
+  const a = SHELF_LAYOUT[cur];
+  const b = SHELF_LAYOUT[target];
+  if (!a || !b) return "";
+  if (cur === target) return "目的の棚の前";
+  if (a.side !== b.side) return "目的の棚は通路の反対側";
+  const d = b.idx - a.idx;
+  return d > 0 ? `目的の棚は右へ${d}つ先` : `目的の棚は左へ${-d}つ先`;
+}

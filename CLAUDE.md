@@ -31,3 +31,12 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 - Live の写真は `frames/t<開始からの秒>.jpg`。`log.tsv` の time_s と同じ数え方で紐付く
 - PC 側は `tools/phone_log_receiver.py`（`tools/PCで受け取る.bat` で起動）。保存先は `Documents/dev/phone-logs/<日付>/<回>/`。合言葉は `phone-logs/_token.txt`（GitHub に上げない）
 - これから作る新しい版も、同じ仕組みで写真と答えを送る
+
+## 修論本審査版（2026-12-08〜）
+- 上の切り替えの「修論本審査版」。画面は Gemini Live と同じ `gemini/GeminiLiveScreen.js` を `variant="thesis"` で使う（Gemini Live のタブは比較の条件なので中身を変えない）
+- Gemini / ChatGPT の切り替えと、X / Z の切り替えがある
+  - X: Live に店の商品 DB（`thesis/data/products.json`、本番 DB の棚1〜7 の206件）と棚の並びを指示文で渡すだけ
+  - Z: X ＋ `select_product` 関数で目的の商品を決めさせ、アプリが「[システム] …」の知らせを文字で送る（今どの棚の前か・目的の棚に着いた・商品が映った・カートが斜め・違う商品）。自動（`thesis/locator.js`、写真3枚に1枚を画像認識に回す）と、実験者のボタン（手動）の両方
+- 開始から約5秒でアプリが Live に「お探しの商品はありますか？」と聞かせる（`thesis/thesisConfig.js` の ASK_TARGET_*）
+- 位置推定のモデルは画面で選ぶ（gpt-5.6-terra / gemini-4-hydrogen / gemini-3.5-flash-lite）。12/9 に自動で測る画面で速さを測ってから決める
+- 1回分は `pending/thesisX_…` / `thesisZ_…` に書き、停止したら PC に送る。log.tsv の kind: event_auto / event_manual / select / locate

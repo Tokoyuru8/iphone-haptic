@@ -1,0 +1,1241 @@
+{
+"source": "speech-rec meu_banco3_reo_saito.db (shelf 1-7), exported 2026-12-08",
+"products": [
+{
+"shelf": 1,
+"row": 1,
+"pos": 1,
+"name": "Twining Lady Grey 2g × 25"
+},
+{
+"shelf": 1,
+"row": 1,
+"pos": 2,
+"name": "Twining Darjeeling 2g × 25"
+},
+{
+"shelf": 1,
+"row": 1,
+"pos": 3,
+"name": "Twining Japan Rooibos Tea Selection 20 bags"
+},
+{
+"shelf": 1,
+"row": 1,
+"pos": 4,
+"name": "Kataoka Bussan Twining Herbal Tea Lemon & Ginger 10 bags"
+},
+{
+"shelf": 1,
+"row": 1,
+"pos": 5,
+"name": "Lipton T&I Lipton Peach Mix Tea Bags 15 bags"
+},
+{
+"shelf": 1,
+"row": 1,
+"pos": 6,
+"name": "Lipton T&I Lipton Berry Mix Tea Bags 15 bags"
+},
+{
+"shelf": 1,
+"row": 1,
+"pos": 7,
+"name": "Lipton T&I Lipton Apple Tea Bags 15 bags"
+},
+{
+"shelf": 1,
+"row": 1,
+"pos": 8,
+"name": "Topvalu Royal Milk Tea 400g"
+},
+{
+"shelf": 1,
+"row": 2,
+"pos": 1,
+"name": "Ajinomoto AGF Blendy Stick Cocoa Au Lait 20 sticks"
+},
+{
+"shelf": 1,
+"row": 2,
+"pos": 2,
+"name": "Ajinomoto AGF Blendy Stick Melting Milk Café Au Lait 27 sticks"
+},
+{
+"shelf": 1,
+"row": 2,
+"pos": 3,
+"name": "Ajinomoto AGF Blendy Stick Café Au Lait Mature Bitter Taste 27 sticks"
+},
+{
+"shelf": 1,
+"row": 2,
+"pos": 4,
+"name": "Ajinomoto AGF Blendy Stick Café Au Lait 27 sticks"
+},
+{
+"shelf": 1,
+"row": 2,
+"pos": 5,
+"name": "Ajinomoto AGF Blendy Café Latory Stick Rich Milk Café Latte 8 sticks"
+},
+{
+"shelf": 1,
+"row": 2,
+"pos": 6,
+"name": "Ajinomoto AGF Blendy Café Latory Stick Rich Hazelnut Latte 7 sticks"
+},
+{
+"shelf": 1,
+"row": 2,
+"pos": 7,
+"name": "Ajinomoto AGF Blendy Café Latory Stick Rich Matcha Latte 6 sticks"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 1,
+"name": "Nestlé Japan Nescafé Gold Blend Stick Coffee 22 sticks"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 2,
+"name": "Nestlé Japan Excella Fluffy Latte 26 sticks"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 3,
+"name": "Nestlé Japan Excella Fluffy Latte Deep Rich Flavor 26 sticks"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 4,
+"name": "Nestlé Japan Excella Fluffy Latte Half 26 sticks"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 5,
+"name": "UCC Ueshima Coffee Coffee Quest Blue Mountain Blend Jar 45g"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 6,
+"name": "UCC The Blend 114 90g"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 7,
+"name": "Nestlé Nescafé Gold Blend 80g"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 8,
+"name": "Nestlé Nescafé Gold Blend 80g"
+},
+{
+"shelf": 1,
+"row": 3,
+"pos": 9,
+"name": "Kataoka Bussan Van Houten Pure Cocoa 100g"
+},
+{
+"shelf": 1,
+"row": 4,
+"pos": 1,
+"name": "Topvalu Best Price Stick Sugar 3g × 100"
+},
+{
+"shelf": 1,
+"row": 4,
+"pos": 2,
+"name": "Topvalu Best Price Stick Sugar 5g × 100"
+},
+{
+"shelf": 1,
+"row": 4,
+"pos": 3,
+"name": "Topvalu Best Price Coffee Fresh 4.5ml × 20"
+},
+{
+"shelf": 1,
+"row": 4,
+"pos": 4,
+"name": "Topvalu Creamy Powder 400g"
+},
+{
+"shelf": 1,
+"row": 4,
+"pos": 5,
+"name": "Nestlé Brite 400g"
+},
+{
+"shelf": 1,
+"row": 4,
+"pos": 6,
+"name": "Kataoka Bussan Van Houten Milk Cocoa 220g"
+},
+{
+"shelf": 1,
+"row": 4,
+"pos": 7,
+"name": "Morinaga Milk Cocoa 240g"
+},
+{
+"shelf": 1,
+"row": 5,
+"pos": 1,
+"name": "UCC Ueshima Coffee Artisan Coffee One Drip Coffee Mild Blend 7g × 18 bags"
+},
+{
+"shelf": 1,
+"row": 5,
+"pos": 2,
+"name": "UCC Ueshima Coffee Artisan Coffee One Drip Coffee Sweet Aroma Rich Blend 7g × 18 bags"
+},
+{
+"shelf": 1,
+"row": 5,
+"pos": 3,
+"name": "Topvalu Best Price Mellow Drip 7g × 16 bags"
+},
+{
+"shelf": 1,
+"row": 5,
+"pos": 4,
+"name": "Topvalu Best Price Bitter Drip 7g × 16 bags"
+},
+{
+"shelf": 1,
+"row": 5,
+"pos": 5,
+"name": "Topvalu Best Price Mild Drip 7g × 16 bags"
+},
+{
+"shelf": 1,
+"row": 5,
+"pos": 6,
+"name": "Topvalu Best Price Mild Drip 7g × 16 bags"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 1,
+"name": "Topvalu Best Price Pure Honey 500g"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 2,
+"name": "Topvalu Best Price Pure Honey 500g"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 3,
+"name": "Topvalu Best Price Pure Honey 250g"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 4,
+"name": "Topvalu Best Price Marmalade 135g"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 5,
+"name": "Topvalu Best Price Blueberry Jam 135g"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 6,
+"name": "Topvalu Best Price Strawberry Jam 135g"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 7,
+"name": "Topvalu Best Price Peanut Cream 135g"
+},
+{
+"shelf": 2,
+"row": 1,
+"pos": 8,
+"name": "Topvalu Best Price Chocolate Cream 135g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 1,
+"name": "Aohata 55 Blueberry 400g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 2,
+"name": "Aohata 55 Blueberry 400g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 3,
+"name": "Aohata 55 Orange Marmalade 400g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 4,
+"name": "Aohata 55 Orange Marmalade 400g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 5,
+"name": "Aohata 55 Strawberry 400g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 6,
+"name": "Aohata 55 Strawberry 400g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 7,
+"name": "Aohata 55 Jam Blueberry Jam 150g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 8,
+"name": "Aohata 55 Jam Blueberry Jam 150g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 9,
+"name": "Aohata 55 Jam Orange Marmalade 150g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 10,
+"name": "Aohata 55 Jam Orange Marmalade 150g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 11,
+"name": "Aohata 55 Jam Strawberry Jam 150g"
+},
+{
+"shelf": 2,
+"row": 2,
+"pos": 12,
+"name": "Aohata 55 Jam Strawberry Jam 150g"
+},
+{
+"shelf": 2,
+"row": 3,
+"pos": 1,
+"name": "Japan Kellogg's All-Bran Chocolate Flakes 350g"
+},
+{
+"shelf": 2,
+"row": 3,
+"pos": 2,
+"name": "Japan Kellogg's All-Bran Chocolate Flakes 350g"
+},
+{
+"shelf": 2,
+"row": 3,
+"pos": 3,
+"name": "Japan Kellogg's All-Bran Fruit Mix 380g"
+},
+{
+"shelf": 2,
+"row": 3,
+"pos": 4,
+"name": "Japan Kellogg's All-Bran Fruit Mix 380g"
+},
+{
+"shelf": 2,
+"row": 4,
+"pos": 1,
+"name": "Topvalu Best Price Corn Flakes Sugar 300g"
+},
+{
+"shelf": 2,
+"row": 4,
+"pos": 2,
+"name": "Topvalu Best Price Corn Flakes Sugar 300g"
+},
+{
+"shelf": 2,
+"row": 4,
+"pos": 3,
+"name": "Topvalu Best Price Corn Flakes Milk Cocoa Flavor 300g"
+},
+{
+"shelf": 2,
+"row": 4,
+"pos": 4,
+"name": "Topvalu Best Price Corn Flakes Milk Cocoa Flavor 300g"
+},
+{
+"shelf": 2,
+"row": 5,
+"pos": 1,
+"name": "Calbee Frugra 750g"
+},
+{
+"shelf": 2,
+"row": 5,
+"pos": 2,
+"name": "Calbee Frugra Low Sugar 600g"
+},
+{
+"shelf": 2,
+"row": 5,
+"pos": 3,
+"name": "Topvalu Best Price Crunchy Delicious Fruit Granola 380g"
+},
+{
+"shelf": 3,
+"row": 1,
+"pos": 1,
+"name": "Calbee Jagabee Lightly Salted 75g"
+},
+{
+"shelf": 3,
+"row": 1,
+"pos": 2,
+"name": "Calbee Jagabee Happy Butter 75g"
+},
+{
+"shelf": 3,
+"row": 1,
+"pos": 3,
+"name": "Mondelez Ritz Vanilla Sandwich 106g"
+},
+{
+"shelf": 3,
+"row": 1,
+"pos": 4,
+"name": "Mondelez Ritz Cheese Sandwich 106g"
+},
+{
+"shelf": 3,
+"row": 1,
+"pos": 5,
+"name": "Mondelez Ritz Chocolate Sandwich 106g"
+},
+{
+"shelf": 3,
+"row": 2,
+"pos": 1,
+"name": "Lotte Zero Sugar-Free Biscuit (Chocolate) 11 pieces"
+},
+{
+"shelf": 3,
+"row": 2,
+"pos": 2,
+"name": "Lotte Zero Sugar-Free Biscuit (Butter) 11 pieces"
+},
+{
+"shelf": 3,
+"row": 2,
+"pos": 3,
+"name": "Morinaga Moonlight 14 pieces"
+},
+{
+"shelf": 3,
+"row": 2,
+"pos": 4,
+"name": "Morinaga Chocolate Chip Cookie 12 pieces"
+},
+{
+"shelf": 3,
+"row": 2,
+"pos": 5,
+"name": "Morinaga Marie 21 pieces"
+},
+{
+"shelf": 3,
+"row": 2,
+"pos": 6,
+"name": "Morinaga Choice 14 pieces"
+},
+{
+"shelf": 3,
+"row": 3,
+"pos": 1,
+"name": "Mondelez Oreo Vanilla Cream 10 pieces"
+},
+{
+"shelf": 3,
+"row": 3,
+"pos": 2,
+"name": "Mondelez Oreo Chocolate Cream 10 pieces"
+},
+{
+"shelf": 3,
+"row": 3,
+"pos": 3,
+"name": "Lotte Crispy Choco Pie Rich Chocolate 8 pieces"
+},
+{
+"shelf": 3,
+"row": 3,
+"pos": 4,
+"name": "Lotte Petit Choco Pie 8 pieces"
+},
+{
+"shelf": 3,
+"row": 3,
+"pos": 5,
+"name": "Lotte Petit Choco Pie Rich Chocolate 8 pieces"
+},
+{
+"shelf": 3,
+"row": 4,
+"pos": 1,
+"name": "Lotte Custard Cake (Chocolate) 6 pieces"
+},
+{
+"shelf": 3,
+"row": 4,
+"pos": 2,
+"name": "Lotte Custard Cake (Chocolate) 6 pieces"
+},
+{
+"shelf": 3,
+"row": 5,
+"pos": 1,
+"name": "Lotte Choco Pie Party Pack 9 pieces"
+},
+{
+"shelf": 3,
+"row": 5,
+"pos": 2,
+"name": "Lotte Choco Pie Party Pack 9 pieces"
+},
+{
+"shelf": 4,
+"row": 1,
+"pos": 1,
+"name": "Heinz Japan Tomato Ketchup Pouch Type 400g"
+},
+{
+"shelf": 4,
+"row": 1,
+"pos": 2,
+"name": "Kagome Tomato Ketchup 180g"
+},
+{
+"shelf": 4,
+"row": 1,
+"pos": 3,
+"name": "Kagome Tomato Ketchup 180g"
+},
+{
+"shelf": 4,
+"row": 1,
+"pos": 4,
+"name": "Kagome Tomato Ketchup 500g"
+},
+{
+"shelf": 4,
+"row": 1,
+"pos": 5,
+"name": "Bulldog Tonkatsu Sauce 500ml"
+},
+{
+"shelf": 4,
+"row": 1,
+"pos": 6,
+"name": "Bulldog Sauce Tonkatsu Sauce 300ml"
+},
+{
+"shelf": 4,
+"row": 1,
+"pos": 7,
+"name": "Topvalu Best Price Tonkatsu Sauce 300ml"
+},
+{
+"shelf": 4,
+"row": 2,
+"pos": 1,
+"name": "Ebara Foods Roasted Garlic-Flavored Sauce 230g"
+},
+{
+"shelf": 4,
+"row": 2,
+"pos": 2,
+"name": "Ebara Foods Pork Miso Sauce 230g"
+},
+{
+"shelf": 4,
+"row": 2,
+"pos": 3,
+"name": "Ebara Foods Teriyaki Sauce 235g"
+},
+{
+"shelf": 4,
+"row": 2,
+"pos": 4,
+"name": "Ebara Foods Yakitori Sauce 240g"
+},
+{
+"shelf": 4,
+"row": 2,
+"pos": 5,
+"name": "Ebara Foods Ginger Pork Sauce 230g"
+},
+{
+"shelf": 4,
+"row": 3,
+"pos": 1,
+"name": "Topvalu Best Price Yakisoba Sauce 300g"
+},
+{
+"shelf": 4,
+"row": 3,
+"pos": 2,
+"name": "Topvalu Best Price Dashi-Based Okonomiyaki Sauce 300g"
+},
+{
+"shelf": 4,
+"row": 3,
+"pos": 3,
+"name": "Topvalu Best Price Dashi-Based Takoyaki Sauce 300g"
+},
+{
+"shelf": 4,
+"row": 3,
+"pos": 4,
+"name": "Otafuku Yakisoba Sauce 500g"
+},
+{
+"shelf": 4,
+"row": 3,
+"pos": 5,
+"name": "Otafuku Okonomiyaki Sauce 500g"
+},
+{
+"shelf": 4,
+"row": 3,
+"pos": 6,
+"name": "Otafuku Katsuobushi Dashi & Soy Sauce Takoyaki Sauce 300g"
+},
+{
+"shelf": 4,
+"row": 4,
+"pos": 1,
+"name": "Ebara Foods Sukiyaki Sauce 500ml"
+},
+{
+"shelf": 4,
+"row": 4,
+"pos": 2,
+"name": "Topvalu Best Price Sukiyaki Sauce with Rich Tamari Soy Sauce Flavor 500ml"
+},
+{
+"shelf": 4,
+"row": 4,
+"pos": 3,
+"name": "Topvalu Best Price Yakiniku Sauce Rich & Sweet 360g"
+},
+{
+"shelf": 4,
+"row": 4,
+"pos": 4,
+"name": "Topvalu Best Price Yakiniku Sauce Spicy 350g"
+},
+{
+"shelf": 4,
+"row": 4,
+"pos": 5,
+"name": "Topvalu Best Price Yakiniku Sauce Umami Medium-Spicy 360g"
+},
+{
+"shelf": 4,
+"row": 4,
+"pos": 6,
+"name": "Ebara Foods Yakiniku Sauce Sweet 300g"
+},
+{
+"shelf": 4,
+"row": 4,
+"pos": 7,
+"name": "Ebara Foods Yakiniku Sauce Soy Sauce Flavor 300g"
+},
+{
+"shelf": 4,
+"row": 5,
+"pos": 1,
+"name": "Kikkoman Always Fresh Rich & Reduced-Sodium Soy Sauce Tabletop Bottle 200ml"
+},
+{
+"shelf": 4,
+"row": 5,
+"pos": 2,
+"name": "Kikkoman Always Fresh Freshly Pressed Raw Soy Sauce Tabletop Bottle 200ml"
+},
+{
+"shelf": 4,
+"row": 5,
+"pos": 3,
+"name": "Kikkoman Always Fresh Rich & Reduced-Sodium Soy Sauce 620ml"
+},
+{
+"shelf": 4,
+"row": 5,
+"pos": 4,
+"name": "Kikkoman Always Fresh Freshly Pressed Raw Soy Sauce 620ml"
+},
+{
+"shelf": 4,
+"row": 5,
+"pos": 5,
+"name": "Kikkoman Premium Whole Soybean Soy Sauce 750ml"
+},
+{
+"shelf": 4,
+"row": 5,
+"pos": 6,
+"name": "Kikkoman Soy Sauce Dark 1L"
+},
+{
+"shelf": 5,
+"row": 1,
+"pos": 1,
+"name": "Suntory Pepsi <Nama> Zero 1500ml"
+},
+{
+"shelf": 5,
+"row": 1,
+"pos": 2,
+"name": "Suntory Pepsi <Nama> Zero 1500ml"
+},
+{
+"shelf": 5,
+"row": 1,
+"pos": 3,
+"name": "Asahi Soft Drinks Mitsuya Cider 1500ml"
+},
+{
+"shelf": 5,
+"row": 1,
+"pos": 4,
+"name": "Coca-Cola Fanta Grape 1500ml"
+},
+{
+"shelf": 5,
+"row": 1,
+"pos": 5,
+"name": "Coca-Cola Fanta Orange 1500ml"
+},
+{
+"shelf": 5,
+"row": 1,
+"pos": 6,
+"name": "Coca-Cola Coca-Cola 1500ml"
+},
+{
+"shelf": 5,
+"row": 1,
+"pos": 7,
+"name": "Coca-Cola Coca-Cola Zero Sugar 1500ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 1,
+"name": "Ito En Healthy Mineral Barley Tea 2000ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 2,
+"name": "Ito En Healthy Mineral Barley Tea 2000ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 3,
+"name": "Suntory Green DAKARA Gentle Barley Tea 2000ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 4,
+"name": "Coca-Cola Sokenbicha 2000ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 5,
+"name": "Ito En Oi Ocha Green Tea 2000ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 6,
+"name": "Ito En Oi Ocha Green Tea 2000ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 7,
+"name": "Coca-Cola Canada Dry Ginger Ale 1500ml"
+},
+{
+"shelf": 5,
+"row": 2,
+"pos": 8,
+"name": "Topvalu Best Price Ginger Ale 1500ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 1,
+"name": "Otsuka Pharmaceutical Pocari Sweat 1500ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 2,
+"name": "Otsuka Pharmaceutical Pocari Sweat 1500ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 3,
+"name": "Coca-Cola Aquarius Peko-Raku Bottle 2000ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 4,
+"name": "Coca-Cola Aquarius Peko-Raku Bottle 2000ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 5,
+"name": "Asahi Beverage Calpis Water 1500ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 6,
+"name": "Asahi Beverage Calpis Water 1500ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 7,
+"name": "Calpis Calpis Soda 1500ml"
+},
+{
+"shelf": 5,
+"row": 3,
+"pos": 8,
+"name": "Calpis Calpis Soda 1500ml"
+},
+{
+"shelf": 5,
+"row": 4,
+"pos": 1,
+"name": "Asahi Beverage Delicious Water from Mt. Fuji 2000ml"
+},
+{
+"shelf": 5,
+"row": 4,
+"pos": 2,
+"name": "Asahi Beverage Delicious Water from Mt. Fuji 2000ml"
+},
+{
+"shelf": 5,
+"row": 4,
+"pos": 3,
+"name": "Asahi Beverage Delicious Water from Mt. Fuji 2000ml"
+},
+{
+"shelf": 5,
+"row": 4,
+"pos": 4,
+"name": "Suntory Natural Water 2000ml"
+},
+{
+"shelf": 5,
+"row": 4,
+"pos": 5,
+"name": "Suntory Natural Water 2000ml"
+},
+{
+"shelf": 5,
+"row": 4,
+"pos": 6,
+"name": "Suntory Natural Water 2000ml"
+},
+{
+"shelf": 6,
+"row": 1,
+"pos": 1,
+"name": "Kao Attack High-Performance Bio EX Powder 900g"
+},
+{
+"shelf": 6,
+"row": 1,
+"pos": 2,
+"name": "Kao Attack High-Performance Bio EX Powder 900g"
+},
+{
+"shelf": 6,
+"row": 1,
+"pos": 3,
+"name": "Nippon Paper Crecia Scottie Flower Tissue 250 sheets × 3 packs"
+},
+{
+"shelf": 6,
+"row": 1,
+"pos": 4,
+"name": "Nippon Paper Crecia Scottie Flower Tissue 250 sheets × 5-pack"
+},
+{
+"shelf": 6,
+"row": 1,
+"pos": 5,
+"name": "Nippon Paper Crecia Kleenex Tissue 180 sheets (360 sheets) × 5 packs"
+},
+{
+"shelf": 6,
+"row": 1,
+"pos": 6,
+"name": "Topvalu Best Price Compact and Easy-to-Use Slim Tissue Paper 200 sheets (400 sheets) × 10-pack"
+},
+{
+"shelf": 6,
+"row": 2,
+"pos": 1,
+"name": "P&G Lenor Happiness Yume Fuwatouch White Tea Fragrance 450ml"
+},
+{
+"shelf": 6,
+"row": 2,
+"pos": 2,
+"name": "P&G Lenor Happiness Yume Fuwatouch Velvet Blossom & Floral Fragrance Refill Extra Large 720ml"
+},
+{
+"shelf": 6,
+"row": 2,
+"pos": 3,
+"name": "P&G Lenor Happiness Yume Fuwatouch Relax Night White Musk Fragrance Refill Extra Large 720ml"
+},
+{
+"shelf": 6,
+"row": 2,
+"pos": 4,
+"name": "Topvalu Best Price Tissue Paper 200 sheets (400 sheets) × 5-pack"
+},
+{
+"shelf": 6,
+"row": 2,
+"pos": 5,
+"name": "Nippon Paper Crecia Kleenex Tissue Premium 160 sheets × 3 packs"
+},
+{
+"shelf": 6,
+"row": 2,
+"pos": 6,
+"name": "Nippon Paper Crecia Kleenex Aqua Veil 180 sheets"
+},
+{
+"shelf": 6,
+"row": 3,
+"pos": 1,
+"name": "Kao Humming Flair Floral Sweet Body 520ml"
+},
+{
+"shelf": 6,
+"row": 3,
+"pos": 2,
+"name": "Kao Humming Flair Fragrance Floral Sweet Spout Pouch 940ml"
+},
+{
+"shelf": 6,
+"row": 3,
+"pos": 3,
+"name": "Kao Humming Flair Savon de Savon Spout Pouch 940ml"
+},
+{
+"shelf": 6,
+"row": 3,
+"pos": 4,
+"name": "Scottie Flower 1.5x Single 75m × 8 rolls"
+},
+{
+"shelf": 6,
+"row": 3,
+"pos": 5,
+"name": "Scottie 3x Long-Lasting Toilet Paper 75m × 8 rolls"
+},
+{
+"shelf": 6,
+"row": 4,
+"pos": 1,
+"name": "P&G Bold Gel Ball 4D Calming White Lavender & Jasmine Scent Refill Hyper Jumbo Size 30 pieces"
+},
+{
+"shelf": 6,
+"row": 4,
+"pos": 2,
+"name": "P&G Bold Gel Ball 4D Elegant Premium Blossom Scent Refill Hyper Jumbo Size 31 pieces"
+},
+{
+"shelf": 6,
+"row": 4,
+"pos": 3,
+"name": "P&G Bold Gel Ball 4D Elegant Premium Blossom Scent Refill Hyper Jumbo Size 31 pieces"
+},
+{
+"shelf": 6,
+"row": 4,
+"pos": 4,
+"name": "Nippon Paper Crecia Kleenex Long-Lasting Toilet Paper Single 82.5m × 8 rolls"
+},
+{
+"shelf": 6,
+"row": 5,
+"pos": 1,
+"name": "Topvalu Best Price Soft and Fluffy Long Toilet Paper Double 50m × 12 rolls"
+},
+{
+"shelf": 6,
+"row": 5,
+"pos": 2,
+"name": "Topvalu Best Price Recycled Toilet Paper Double 50m × 12 rolls"
+},
+{
+"shelf": 6,
+"row": 5,
+"pos": 3,
+"name": "Topvalu Best Price Soft and Fluffy Long Toilet Paper Single 100m × 12 rolls"
+},
+{
+"shelf": 7,
+"row": 1,
+"pos": 1,
+"name": "Color Forks 10 pieces"
+},
+{
+"shelf": 7,
+"row": 1,
+"pos": 2,
+"name": "Topvalu Dessert Spoons 10 pieces"
+},
+{
+"shelf": 7,
+"row": 2,
+"pos": 1,
+"name": "Topvalu Unbreakable Bamboo Chopsticks 24 pairs"
+},
+{
+"shelf": 7,
+"row": 2,
+"pos": 2,
+"name": "Topvalu Paper Wet Towels 10 pieces"
+},
+{
+"shelf": 7,
+"row": 2,
+"pos": 3,
+"name": "Topvalu Best Price Hard Sponges 5 pieces"
+},
+{
+"shelf": 7,
+"row": 2,
+"pos": 4,
+"name": "Topvalu Best Price Soft Sponges 5 pieces"
+},
+{
+"shelf": 7,
+"row": 2,
+"pos": 5,
+"name": "Topvalu Best Price Net Sponges 5 pieces"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 1,
+"name": "Topvalu Paper Cups 50 pieces"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 2,
+"name": "Sunnap Strong Embossed Cups 260ml 15 pieces"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 3,
+"name": "Topvalu Best Price Clear Cups Made from Recycled PET Bottles 400ml 9 pieces"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 4,
+"name": "Kao Kyukyutto Pink Grapefruit Fragrance Refill 700ml"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 5,
+"name": "Kao Kyukyutto Muscat Fragrance Refill 700ml"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 6,
+"name": "Kao Kyukyutto Refill 700ml"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 7,
+"name": "Kao Kyukyutto Natural Days + Antibacterial Unscented Refill 700ml"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 8,
+"name": "Kao Kyukyutto Clear Antibacterial Refill Extra Large 700ml"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 9,
+"name": "Kao Kyukyutto Clear Antibacterial Green Tea Main Bottle 220ml"
+},
+{
+"shelf": 7,
+"row": 3,
+"pos": 10,
+"name": "Kao Kyukyutto Main Bottle 220ml"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 1,
+"name": "Topvalu Wooden Disposable Chopsticks from Afforestation Materials 100 pairs"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 2,
+"name": "Topvalu Best Price Genroku Disposable Chopsticks 40 pairs"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 3,
+"name": "Sunnap Foam Bowls approx. 600ml 6 pieces"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 4,
+"name": "P&G W Antibacterial Joy Compact Orange Fragrance Upside-Down Bottle 290ml"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 5,
+"name": "P&G W Antibacterial Joy Compact Orange Fragrance Upside-Down Bottle 290ml"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 6,
+"name": "P&G W Antibacterial Joy Compact Orange Fragrance Refill Super Large 945ml"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 7,
+"name": "Kao Kitchen Foam Haiter Handy Spray 400ml"
+},
+{
+"shelf": 7,
+"row": 4,
+"pos": 8,
+"name": "Kao Kitchen Foam Haiter Refill 400ml"
+},
+{
+"shelf": 7,
+"row": 5,
+"pos": 1,
+"name": "Topvalu Paper Plates 18cm 24 pieces"
+},
+{
+"shelf": 7,
+"row": 5,
+"pos": 2,
+"name": "Topvalu Paper Bowls S 160ml 8 pieces"
+},
+{
+"shelf": 7,
+"row": 5,
+"pos": 3,
+"name": "Topvalu Paper Bowls M 410ml 15 pieces"
+},
+{
+"shelf": 7,
+"row": 5,
+"pos": 4,
+"name": "P&G Ariel Gel Room Drying Plus Main Bottle 690g"
+},
+{
+"shelf": 7,
+"row": 5,
+"pos": 5,
+"name": "P&G Ariel Gel Antibacterial Plus Main Bottle 690g"
+},
+{
+"shelf": 7,
+"row": 5,
+"pos": 6,
+"name": "P&G Ariel Gel Room Drying Plus Refill Extra Large 815g"
+},
+{
+"shelf": 7,
+"row": 6,
+"pos": 1,
+"name": "Topvalu Best Price Embossed Kitchen Towels for Fast Absorption 110 cuts × 4 packs"
+},
+{
+"shelf": 7,
+"row": 6,
+"pos": 2,
+"name": "Topvalu Best Price Strong Absorption, Quick Wiping, Easy One-Handed Kitchen Paper 100 sheets (200 sheets)"
+},
+{
+"shelf": 7,
+"row": 6,
+"pos": 3,
+"name": "Topvalu Best Price Strong Absorption, Quick Wiping, Easy One-Handed Kitchen Paper 100 sheets (200 sheets)"
+}
+]
+}

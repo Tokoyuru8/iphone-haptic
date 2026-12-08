@@ -18,6 +18,20 @@ import {
   FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, LIVE_MODEL,
   INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE, OPENAI_NOISE_REDUCTION, PLAYBACK_GAIN,
 } from "./liveConfig";
+// 修論本審査版(variant="thesis")で使う
+import {
+  STAGES, ASK_TARGET_AFTER_MS, ASK_TARGET_TEXT, LOCATE_EVERY_N_FRAMES,
+  SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction,
+} from "../thesis/thesisConfig";
+import { findByExactName, neighborsOf, shelfRelation } from "../thesis/storeDb";
+import { LOCATOR_MODELS, locate, boxWhere } from "../thesis/locator";
+
+// Z の自動の知らせ: 同じ種類を続けて送らない間隔
+const SHELF_EVENT_COOLDOWN_MS = 8000;
+const SLANT_EVENT_COOLDOWN_MS = 15000;
+// 棚を決めるのに必要な票(読めた商品の数と、その中で一番多い棚の割合)
+const SHELF_MIN_TOTAL = 2;
+const SHELF_MIN_RATIO = 0.6;
 
 // 開始してからこの時間は停止ボタンに反応しない(開始を2回押して、2回目が停止になるのを防ぐ)
 const STOP_GUARD_MS = 2000;
@@ -35,8 +49,22 @@ const PROVIDERS = {
   openai: { label: "ChatGPT", model: OPENAI_MODEL },
 };
 
-export default function GeminiLiveScreen({ onVibrate, onStopped }) {
+// variant: "alone"(Gemini Live 単体の条件。今までどおり) / "thesis"(修論本審査版。DB を渡す・きっかけを送る)
+export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alone" }) {
+  const isThesis = variant === "thesis";
   const [provider, setProvider] = useState("gemini");
+  const [stage, setStage] = useState("Z");
+  const [target, setTarget] = useState(null); // select_product で決まった商品 {shelf,row,pos,name}
+  const [autoLocate, setAutoLocate] = useState(true);
+  const [locatorModel, setLocatorModel] = useState(LOCATOR_MODELS[0].id);
+  const [locInfo, setLocInfo] = useState(""); // 位置推定の最新の結果(画面に出す)
+  const targetRef = useRef(null);
+  targetRef.current = target;
+  const locKeysRef = useRef({});
+  const locBusyRef = useRef(false);
+  const frameCountRef = useRef(0);
+  const locStateRef = useRef({});
+  const askTimerRef = useRef(null);
   const [apiKey, setApiKey] = useState(null);
   const [keyInput, setKeyInput] = useState("");
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -109,6 +137,87 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     saveLog();
   };
 
+  // 修論本審査版: アプリから Live に「[システム] ...」の知らせを送る(source: manual / auto)
+  const sendEvent = (text, source) => {
+    const s = sessionRef.current;
+    if (!s) return false;
+    const ok = s.sendText(text);
+    addLog(`event_${source}`, `${ok ? "" : "(送れなかった) "}${text}`);
+    pushLine(`[${source === "manual" ? "手動" : "自動"}] ${text.replace("[システム] ", "")}`);
+    saveLog();
+    return ok;
+  };
+
+  // Live が select_product を呼んだとき
+  const onSelectProduct = (args) => {
+    const p = findByExactName(String(args.name || ""));
+    if (!p) {
+      addLog("select", `一覧にない: ${args.name}`);
+      return { result: "その名前は商品一覧にありません。一覧の名前そのままで、もう一度呼んでください。" };
+    }
+    setTarget(p);
+    targetRef.current = p;
+    locStateRef.current = { ...locStateRef.current, arrivedSent: false, foundSent: false };
+    addLog("select", `${p.name} 棚${p.shelf} ${p.row}段 ${p.pos}番`);
+    pushLine(`[目的] ${p.name}(棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目)`);
+    const nb = neighborsOf(p).map((x) => x.name).join("、");
+    return {
+      result: `決定: ${p.name} は 棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目。${nb ? `隣は ${nb}。` : ""}`,
+      scheduling: "WHEN_IDLE",
+    };
+  };
+
+  // Z: 1枚を位置推定に回して、変化があれば Live に知らせる(待たずに裏で動く)
+  const runLocate = async (b64, tSec) => {
+    if (locBusyRef.current) return;
+    locBusyRef.current = true;
+    try {
+      const tgt = targetRef.current;
+      const r = await locate(locatorModel, locKeysRef.current, tgt?.name, b64);
+      if (!sessionRef.current) return;
+      if (!r.ok) {
+        addLog("locate", `t=${tSec} 失敗 ${r.error}`);
+        return;
+      }
+      const v = r.vote;
+      addLog("locate", `t=${tSec} ${r.ms}ms vote=${v ? `${v.shelf}:${v.votes}/${v.total}` : "-"} found=${r.targetFound} box=${JSON.stringify(r.targetBox)} side=${r.nearerSide} products=${r.products.join("|")}`);
+      setLocInfo(`${v ? `棚${v.shelf}(${v.votes}/${v.total})` : "棚?"}　${r.targetFound ? "目的あり" : ""}　${r.nearerSide}　${r.ms}ms`);
+      const st = locStateRef.current;
+      const now = Date.now();
+      // 今どの棚の前か
+      if (v && v.total >= SHELF_MIN_TOTAL && v.votes / v.total >= SHELF_MIN_RATIO) {
+        if (tgt && v.shelf === tgt.shelf && !st.arrivedSent) {
+          st.arrivedSent = true;
+          st.lastShelf = v.shelf;
+          st.lastShelfAt = now;
+          sendEvent(MANUAL_EVENTS[0].text(tgt), "auto");
+        } else if (v.shelf !== st.lastShelf && now - (st.lastShelfAt || 0) > SHELF_EVENT_COOLDOWN_MS) {
+          st.lastShelf = v.shelf;
+          st.lastShelfAt = now;
+          const rel = tgt ? shelfRelation(v.shelf, tgt.shelf) : "";
+          sendEvent(`[システム] 利用者は今、棚${v.shelf}の前にいます。${rel ? `${rel}です。` : ""}`, "auto");
+        }
+      }
+      // 目的の商品が映った
+      if (tgt && r.targetFound && !st.foundSent) {
+        st.foundSent = true;
+        const w = boxWhere(r.targetBox);
+        sendEvent(`[システム] 目的の商品がカメラの${w || "画面"}に映っています。手元の案内を始めてください。`, "auto");
+      }
+      // カートが斜め(2回続けて同じ向きなら)
+      const side = r.nearerSide === "LEFT" || r.nearerSide === "RIGHT" ? r.nearerSide : "";
+      if (side && side === st.prevSide && now - (st.lastSlantAt || 0) > SLANT_EVENT_COOLDOWN_MS) {
+        st.lastSlantAt = now;
+        sendEvent(MANUAL_EVENTS[side === "RIGHT" ? 2 : 3].text(), "auto");
+      }
+      st.prevSide = side;
+    } catch (e) {
+      addLog("locate", `t=${tSec} 例外 ${e?.message}`);
+    } finally {
+      locBusyRef.current = false;
+    }
+  };
+
   const onSaveKey = async () => {
     if (!keyInput.trim()) return;
     await saveApiKey(provider, keyInput);
@@ -131,6 +240,13 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
       const ref = await ctx.renderAsync();
       const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: FRAME_JPEG_QUALITY, base64: true });
       if (img.base64 && session.sendFrame(img.base64)) setFramesSent((n) => n + 1);
+      // 修論本審査版 Z: 数枚に1枚を位置推定にも回す
+      if (isThesis && stage === "Z" && autoLocate && img.base64) {
+        frameCountRef.current += 1;
+        if (frameCountRef.current % LOCATE_EVERY_N_FRAMES === 0) {
+          runLocate(img.base64, ((Date.now() - startTimeRef.current) / 1000).toFixed(1));
+        }
+      }
       ctx.release();
       ref.release();
       try { new File(photo.uri).delete(); } catch (_) {}
@@ -182,7 +298,15 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     startTimeRef.current = Date.now();
     const sid = subjectId.trim() || "noid";
     // 旧(12/8 まで): ログは Documents/live_<ID>_<日時>.tsv に1つだけ置いていた
-    const runName = `live_${sid}_${stamp(new Date())}`;
+    const runName = `${isThesis ? `thesis${stage}` : "live"}_${sid}_${stamp(new Date())}`;
+    if (isThesis) {
+      setTarget(null);
+      targetRef.current = null;
+      setLocInfo("");
+      frameCountRef.current = 0;
+      locStateRef.current = {};
+      locKeysRef.current = { openai: await loadApiKey("openai"), gemini: await loadApiKey("gemini") };
+    }
     try {
       const dir = createRunDir(runName);
       const frames = new Directory(dir, "frames");
@@ -199,7 +323,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
       setLogFileName("(保存できない)");
     }
     const P = PROVIDERS[provider];
-    addLog("start", `subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}`);
+    addLog("start", `subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${stage === "Z" && autoLocate} locator=${locatorModel}` : ""}`);
 
     const audio = new LiveAudio();
     audioRef.current = audio;
@@ -235,6 +359,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
         },
         onToolCall: (name, args) => {
           addLog("tool", `${name} ${JSON.stringify(args)}`);
+          if (name === "select_product") return onSelectProduct(args);
           if (name === "vibrate" && useVibrateRef.current && onVibrate) {
             onVibrate(String(args.pattern || "").toUpperCase());
           }
@@ -248,7 +373,15 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
         },
         onGiveUp: () => stopAll("接続できない"),
       },
-      { useInstruction, useVibrateTool: useVibrate, proactiveVideo }
+      isThesis
+        ? {
+            useInstruction: true,
+            useVibrateTool: useVibrate,
+            proactiveVideo,
+            instructionText: buildThesisInstruction(stage),
+            extraTools: stage === "Z" ? [provider === "openai" ? SELECT_TOOL_OPENAI : SELECT_TOOL_GEMINI] : [],
+          }
+        : { useInstruction, useVibrateTool: useVibrate, proactiveVideo }
     );
     sessionRef.current = session;
 
@@ -270,6 +403,19 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     // 試行中は画面を消さない(ロックされるとカメラが止まる)
     activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
     frameTimerRef.current = setInterval(captureFrame, FRAME_INTERVAL_MS);
+    // 修論本審査版: 開始から約5秒で「お探しの商品はありますか？」と聞かせる(まだつながっていなければ1秒ごとに試す、20秒まで)
+    if (isThesis) {
+      const askAt = Date.now();
+      const tryAsk = () => {
+        askTimerRef.current = null;
+        const s = sessionRef.current;
+        if (!s) return;
+        if (s.ready && sendEvent(ASK_TARGET_TEXT, "auto")) return;
+        if (Date.now() - askAt < 20000) askTimerRef.current = setTimeout(tryAsk, 1000);
+        else addLog("error", "最初の問いかけを送れなかった");
+      };
+      askTimerRef.current = setTimeout(tryAsk, ASK_TARGET_AFTER_MS);
+    }
     clockRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000)), 1000);
     setRunning(true);
   };
@@ -280,6 +426,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     if (clockRef.current) clearInterval(clockRef.current);
     frameTimerRef.current = null;
     clockRef.current = null;
+    if (askTimerRef.current) clearTimeout(askTimerRef.current);
+    askTimerRef.current = null;
     if (sessionRef.current) {
       addLog("stop", reason);
       saveLog();
@@ -335,6 +483,20 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
         ))}
       </View>
       <Text style={styles.model}>{PROVIDERS[provider].model}</Text>
+      {isThesis && (
+        <View style={styles.providerRow}>
+          {Object.entries(STAGES).map(([id, st]) => (
+            <Pressable
+              key={id}
+              style={[styles.providerBtn, styles.stageBtn, stage === id && styles.providerBtnActive]}
+              onPress={() => setStage(id)}
+              disabled={running}
+            >
+              <Text style={styles.stageText}>{st.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
       <View style={styles.cameraBox}>
         <CameraView ref={cameraRef} style={styles.camera} facing="back" animateShutter={false} active={running} />
@@ -376,6 +538,21 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
           ))}
         </View>
       )}
+      {isThesis && (
+        <Text style={styles.target}>
+          目的: {target ? `${target.name}(棚${target.shelf} 上から${target.row}段目 左から${target.pos}番目)` : "まだ決まっていない"}
+        </Text>
+      )}
+      {isThesis && stage === "Z" && locInfo ? <Text style={styles.info}>位置推定: {locInfo}</Text> : null}
+      {isThesis && stage === "Z" && running && (
+        <View style={styles.eventWrap}>
+          {MANUAL_EVENTS.map((ev) => (
+            <Pressable key={ev.label} style={styles.eventBtn} onPress={() => sendEvent(ev.text(targetRef.current), "manual")}>
+              <Text style={styles.markText}>{ev.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       {logFileName ? <Text style={styles.info}>ログの保存先: {logFileName}</Text> : null}
 
       <View style={styles.transcript}>
@@ -388,10 +565,33 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
         <Text style={styles.label}>振動を使う(Gemini から呼ぶ)</Text>
         <Switch value={useVibrate} onValueChange={setUseVibrate} disabled={running} />
       </View>
-      <View style={styles.row}>
-        <Text style={styles.label}>誘導の指示文を使う</Text>
-        <Switch value={useInstruction} onValueChange={setUseInstruction} disabled={running} />
-      </View>
+      {!isThesis && (
+        <View style={styles.row}>
+          <Text style={styles.label}>誘導の指示文を使う</Text>
+          <Switch value={useInstruction} onValueChange={setUseInstruction} disabled={running} />
+        </View>
+      )}
+      {isThesis && stage === "Z" && (
+        <>
+          <View style={styles.row}>
+            <Text style={styles.label}>自動で位置推定して知らせる</Text>
+            <Switch value={autoLocate} onValueChange={setAutoLocate} disabled={running} />
+          </View>
+          <Text style={styles.label}>位置推定に使うモデル(キーは各タブで保存したもの)</Text>
+          <View style={styles.eventWrap}>
+            {LOCATOR_MODELS.map((m) => (
+              <Pressable
+                key={m.id}
+                style={[styles.eventBtn, locatorModel === m.id && styles.providerBtnActive]}
+                onPress={() => setLocatorModel(m.id)}
+                disabled={running}
+              >
+                <Text style={styles.markText}>{m.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      )}
       {provider === "gemini" && (
         <View style={styles.row}>
           <Text style={styles.label}>映像が変わったら自分から話す</Text>
@@ -458,6 +658,11 @@ const styles = StyleSheet.create({
   markRow: { flexDirection: "row", gap: 6, marginBottom: 8 },
   markBtn: { flex: 1, backgroundColor: "#0f3460", paddingVertical: 14, borderRadius: 8, alignItems: "center" },
   markBtnAbort: { backgroundColor: "#8a3b12" },
+  stageBtn: { paddingVertical: 8, marginTop: 4 },
+  stageText: { color: "#fff", fontSize: 14, fontWeight: "bold" },
+  target: { color: "#f6c90e", fontSize: 15, textAlign: "center", marginVertical: 4 },
+  eventWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 },
+  eventBtn: { backgroundColor: "#0f3460", paddingVertical: 12, paddingHorizontal: 10, borderRadius: 8, alignItems: "center" },
   markText: { color: "#fff", fontSize: 14, fontWeight: "bold" },
   input: { backgroundColor: "#16213e", color: "#fff", borderRadius: 6, padding: 10, marginVertical: 6 },
 });
