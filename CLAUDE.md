@@ -20,3 +20,8 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 - 上の切り替えで「Jetson 誘導」と「Gemini Live」を選ぶ。Live の中身は `gemini/`（設定は `gemini/liveConfig.js`、確かめた公式 URL もそこに書いてある）
 - Live 画面の上のボタンで Gemini と ChatGPT(OpenAI Realtime API、`gemini/openaiSession.js`)を切り替える。キーは別々に保存される
 - API キーはアプリの画面で貼り付けてキーチェーンに保存する。**コードや GitHub にキーを書かない**
+
+## 自動で測る画面（2026-12-08〜）
+- 上の切り替えの「自動で測る」。中身は `bench/`。棚の前に置いて開始すると、決まった間隔で写真を撮り、gpt-5.6-terra と Gemini（`gemini-3.5-flash-lite`）の両方に送って答えと秒数を TSV に残す。写真も残す
+- 目的: 新しい版（スマホ1台）の画像認識にどちらを使うか、深度の代わり（文字が読めるか・商品の枠の大きさ）と斜め検知ができるかを決める
+- キーは Gemini Live の画面で保存したものを使う

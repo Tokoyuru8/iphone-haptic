@@ -8,6 +8,7 @@ import * as Speech from "expo-speech";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 // Gemini Live 単体の比較条件(2026-12-08): iPhone のカメラ映像と声を Gemini Live に送る画面
 import GeminiLiveScreen from "./gemini/GeminiLiveScreen";
+import AutoBenchScreen from "./bench/AutoBenchScreen";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -767,9 +768,16 @@ export default function App() {
         <Pressable style={[styles.screenBtn, screen === "live" && styles.modeBtnActive]} onPress={() => setScreen("live")}>
           <Text style={[styles.modeBtnText, screen === "live" && styles.modeBtnTextActive]}>Gemini Live</Text>
         </Pressable>
+        <Pressable style={[styles.screenBtn, screen === "bench" && styles.modeBtnActive]} onPress={() => setScreen("bench")}>
+          <Text style={[styles.modeBtnText, screen === "bench" && styles.modeBtnTextActive]}>自動で測る</Text>
+        </Pressable>
       </View>
 
-      {screen === "live" ? (
+      {screen === "bench" ? (
+        <View style={styles.liveWrap}>
+          <AutoBenchScreen />
+        </View>
+      ) : screen === "live" ? (
         <View style={styles.liveWrap}>
           <GeminiLiveScreen
             onVibrate={(pattern) => vibratePattern(pattern, 1.0)}
@@ -940,7 +948,7 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  screenRow: { flexDirection: "row", gap: 8, marginTop: 30, marginBottom: 8 },
+  screenRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8, marginTop: 30, marginBottom: 8 },
   screenBtn: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 8, backgroundColor: "#16213e" },
   liveWrap: { flex: 1, width: "100%" },
   container: {
