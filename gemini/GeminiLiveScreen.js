@@ -32,7 +32,7 @@ import {
   YNav, buildYPrompt, NAV_SHELF, NAV_PICK, STALE_MS, ERROR_PAUSE_MS, CHECK_DELAY_MS, MODE1_CENTER_RATIO, CHECK_CENTER,
   LEVEL_TO_GAP_MS, READY_WORDS, READY_ASK_TIMEOUT_MS, READY_REASK_TEXT, GOAL_TEXT, speakAllowed,
 } from "../thesis/yNav";
-import { Y_SELECT_RESULT, yContextText } from "../thesis/thesisConfig";
+import { Y_SELECT_RESULT, yContextText, yArrivedText } from "../thesis/thesisConfig";
 // Z の知らせに添える「中間審査の案内なら…」には、前の Y の言い方をそのまま使う
 import { mode1Guidance, shelfToShelf } from "../thesis/yGuide";
 import { askOpenAI, askGemini } from "../bench/visionClients";
@@ -92,6 +92,13 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const readyWaitRef = useRef(null);
   const yLogKeyRef = useRef("");
   const lastLiveFrameAtRef = useRef(0);
+  // 12/8 深夜 レオ: 「到着しました」まではアプリだけ(Live にマイクも映像も送らない)。到着したら Live に切り替えてアプリは黙る
+  const yAppOnlyRef = useRef(false);
+  const yListenRef = useRef(false); // 「はい」を聞くあいだだけマイクを送る(ChatGPT は返事を作らない設定)
+  // 中間審査 frame_buf / pick_sharpest: 答えを待つあいだも撮り続け、0.5秒以内の写真から一番くっきりした1枚を送る
+  const yBufRef = useRef([]);
+  const yCapLoopRef = useRef(false);
+  const cameraReadyRef = useRef(false);
   const [apiKey, setApiKey] = useState(null);
   const [keyInput, setKeyInput] = useState("");
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -312,7 +319,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   // 旧(12/8 夜の最初の Y): ここで同じ文を弾き、「前へ進んでください」だけ6秒ごとに言い直していた。今は中間審査と同じく yTick が決める
   const ySpeak = (text) => {
     addLog("y_say", text);
-    yContext(text);
+    // 旧(12/8 夜): yContext(text);  アプリが言った案内を Live の会話に足していた。到着まではアプリだけにしたので送らない
     pushLine(`[アプリ] ${text}`);
     ttsCountRef.current += 1;
     ttsBusyRef.current = true;
@@ -392,7 +399,11 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     readyWaitRef.current = null;
     yLogKeyRef.current = "";
     yRef.current = { phase: "nav" };
-    addLog("y", "案内を始める(モード1)");
+    yAppOnlyRef.current = true;
+    yListenRef.current = false;
+    sessionRef.current?.setAutoRespond?.(false);
+    addLog("y", "案内を始める(モード1)。到着まではアプリだけ");
+    yCaptureLoop();
     if (yTickRef.current) clearInterval(yTickRef.current);
     yTickRef.current = setInterval(yTick, 100);
   };
@@ -404,10 +415,16 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       if (Date.now() - t0 > 1500) return null;
       await new Promise((r) => setTimeout(r, 30));
     }
+    // カメラの準備ができるまで撮らない(準備完了の知らせが来ないときは開始から4秒で撮り始める)
     if (!cameraRef.current || !sessionRef.current) return null;
+    if (!cameraReadyRef.current && Date.now() - startTimeRef.current < 4000) return null;
     capturingRef.current = true;
     try {
-      return await cameraRef.current.takePictureAsync({ quality: 0.7, shutterSound: false });
+      // 12/8 深夜: 開始直後に撮れないまま止まり、4秒の打ち切りが2回続いた。2秒で諦める
+      return await Promise.race([
+        cameraRef.current.takePictureAsync({ quality: 0.7, shutterSound: false }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("2秒たっても撮れない")), 2000)),
+      ]);
     } catch (e) {
       addLog("error", `カメラ(Y): ${e?.message}`);
       return null;
@@ -449,6 +466,60 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     return { landmark: null, score: fz.score, method: "unresolved" };
   };
 
+  // 写真をため続ける(中間審査 push_frame)。0.5秒より古いものは消す
+  const Y_FRAME_MAX_AGE_MS = 500; // 中間審査 FRAME_PICK_MAX_AGE
+  const yDropOld = (now) => {
+    const keep = [];
+    for (const f of yBufRef.current) {
+      if (now - f.t <= Y_FRAME_MAX_AGE_MS) keep.push(f);
+      else { try { new File(f.uri).delete(); } catch (_) {} }
+    }
+    yBufRef.current = keep;
+  };
+  const yCaptureLoop = async () => {
+    if (yCapLoopRef.current) return;
+    yCapLoopRef.current = true;
+    try {
+      while (sessionRef.current && yNavRef.current && yAppOnlyRef.current) {
+        if (readyWaitRef.current) {
+          await new Promise((r) => setTimeout(r, 100));
+          continue;
+        }
+        const ph = await grabPhoto();
+        const now = Date.now();
+        if (ph) {
+          let size = 0;
+          try { size = new File(ph.uri).size || 0; } catch (_) {}
+          yBufRef.current.push({ t: now, uri: ph.uri, w: ph.width, h: ph.height, size });
+        } else {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        yDropOld(Date.now());
+      }
+    } finally {
+      yCapLoopRef.current = false;
+      for (const f of yBufRef.current) { try { new File(f.uri).delete(); } catch (_) {} }
+      yBufRef.current = [];
+    }
+  };
+  // 送る写真を選ぶ(中間審査 pick_sharpest)。くっきり度は JPEG の大きさで代わりに測る(ぼけると細かい模様が減って小さくなる。
+  // 中間審査は Laplacian の分散。スマホでは画素を読む部品がないため。12/9 に保存した写真で両方を比べて確かめる)
+  const yPickFrame = async () => {
+    const t0 = Date.now();
+    for (;;) {
+      yDropOld(Date.now());
+      const buf = yBufRef.current;
+      if (buf.length) {
+        let best = buf[0];
+        for (const f of buf) if (f.size > best.size) best = f;
+        yBufRef.current = buf.filter((f) => f !== best);
+        return { ...best, n: buf.length, sizes: buf.map((f) => f.size) };
+      }
+      if (Date.now() - t0 > 1500 || !yNavRef.current) return null;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  };
+
   // 1枚撮って送る(中間審査 gpt_worker)。返事は yReqRef.latest に置く。古い番号の返事は捨てる
   const ySend = async (spec) => {
     const rq = yReqRef.current;
@@ -464,8 +535,11 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     let ref = null;
     let img = null;
     try {
-      const photo = await grabPhoto();
-      if (!photo) throw new Error("写真が撮れない");
+      // 旧(12/8 夜): const photo = await grabPhoto();  答えが来てから撮っていた(1回 0.3〜0.5秒遅れる)
+      const pick = await yPickFrame();
+      if (!pick) throw new Error("写真が撮れない");
+      const photo = { uri: pick.uri, width: pick.w, height: pick.h };
+      const pickInfo = `age=${Date.now() - pick.t}ms of${pick.n} size=${Math.round(pick.size / 1000)}k[${pick.sizes.map((x) => Math.round(x / 1000)).join(",")}]`;
       ctx = ImageManipulator.manipulate(photo.uri);
       const W = photo.width;
       const H = photo.height;
@@ -484,7 +558,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
       try { new File(photo.uri).delete(); } catch (_) {}
       // 撮った写真は Live にも回す(Live の1秒1枚の代わり。1秒より詰めては送らない)
-      if (spec.crop === "full" && Date.now() - lastLiveFrameAtRef.current >= FRAME_INTERVAL_MS && sessionRef.current?.sendFrame(img.base64)) {
+      if (!yAppOnlyRef.current && spec.crop === "full" && Date.now() - lastLiveFrameAtRef.current >= FRAME_INTERVAL_MS && sessionRef.current?.sendFrame(img.base64)) {
         lastLiveFrameAtRef.current = Date.now();
         setFramesSent((k) => k + 1);
       }
@@ -509,7 +583,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         let lm = { landmark: null, score: 0, method: null };
         if (!data.found && nm && !["不明", "null", "None"].includes(nm)) lm = await resolveLandmark(nm);
         const latency2 = Date.now() - rq.started;
-        addLog("y_req", `t=${tSec} ${r.ms}ms ${spec.crop} ${JSON.stringify(data)}${lm.landmark ? ` => ${lm.method}:${lm.landmark.name}` : ""}`);
+        addLog("y_req", `t=${tSec} ${r.ms}ms ${spec.crop} ${pickInfo} ${JSON.stringify(data)}${lm.landmark ? ` => ${lm.method}:${lm.landmark.name}` : ""}`);
         if (myId === yReqRef.current.id) {
           rq.latest = { data, landmark: lm.landmark, score: lm.score, method: lm.method, latency: latency2, startedAt: rq.started };
           rq.busy = false;
@@ -537,6 +611,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const yAsk = (q) => {
     const rw = readyWaitRef.current;
     if (rw) rw.answer = null;
+    yListenRef.current = !!sessionRef.current?.setAutoRespond; // ChatGPT だけ(返事を作らない設定にできる)
     ySpeak(q);
   };
 
@@ -553,6 +628,28 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       ySetVib("STOP", null);
       if (onVibrate) onVibrate(dir);
     }
+  };
+
+  // 到着したら: アプリの案内・振動・撮影を止め、Live にマイク・映像を送り始め、手元からを任せる(「到着しました」を言い終えてから)
+  const yHandToLive = (t) => {
+    if (yTickRef.current) clearInterval(yTickRef.current);
+    yTickRef.current = null;
+    yNavRef.current = null;
+    yRef.current = { phase: "live" };
+    ySetVib("STOP", null);
+    const t0 = Date.now();
+    const go = () => {
+      if (!sessionRef.current) return;
+      if (ttsCountRef.current > 0 && Date.now() - t0 < 5000) {
+        setTimeout(go, 100);
+        return;
+      }
+      yAppOnlyRef.current = false;
+      yListenRef.current = false;
+      sessionRef.current.setAutoRespond?.(true);
+      sendEvent(yArrivedText(t), "auto");
+    };
+    go();
   };
 
   const yTick = () => {
@@ -582,12 +679,14 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     if (rw) {
       // モード2を始める前の「はい」待ち。待っているあいだは案内しない
       const ans = rw.answer;
-      const timedOut = now - rw.t0 > READY_ASK_TIMEOUT_MS;
+      // Gemini は「はい」を聞くと返事をしてしまうので聞かない。中間審査の前の版と同じく5秒で始める
+      const timedOut = now - rw.t0 > (yListenRef.current ? READY_ASK_TIMEOUT_MS : 5000);
       if (ans !== null || timedOut) {
         const yes = !!ans && READY_WORDS.some((w) => ans.includes(w));
         if (yes || rw.asked >= 2) {
           addLog("y", `モード2開始の確認: 答え=${JSON.stringify(ans)} ${yes ? "(はい)" : "(聞き取れず。そのまま始める)"} 待った時間 ${((now - rw.tFirst) / 1000).toFixed(1)}秒`);
           readyWaitRef.current = null;
+          yListenRef.current = false;
           rq.lastReq = 0;
           rq.latest = null;
         } else {
@@ -643,8 +742,13 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       if ((dirChanged || speakChanged) && act.speak && speakAllowed(act.speak, snd.goalSpoken, n.checkText)) {
         if (act.speak === GOAL_TEXT) {
           snd.goalSpoken = true;
-          n.checkFrom = now + CHECK_DELAY_MS;
-          addLog("y", "到着しました(3秒後から最終確認)");
+          // 旧(12/8 夜): n.checkFrom = now + CHECK_DELAY_MS;  3秒後からアプリが最終確認をしていた
+          // 12/8 深夜 レオ: 「到着しました」が1回流れたらアプリの声は切って Live に切り替える(二重音声をなくす)
+          addLog("y", "到着しました → Live に切り替える");
+          ySpeak(act.speak);
+          snd.lastSpeak = act.speak;
+          yHandToLive(n.t);
+          return;
         }
         ySpeak(act.speak);
         snd.lastSpeak = act.speak;
@@ -668,6 +772,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   };
 
   const captureFrame = async () => {
+    // Y: 到着まではアプリだけ。Live に映像を送らず、カメラは案内の写真に使う
+    if (yAppOnlyRef.current) return;
+    // 開始直後はカメラの準備ができておらず撮れない(12/8 深夜 5回エラー)
+    if (!cameraReadyRef.current && Date.now() - startTimeRef.current < 4000) return;
     const session = sessionRef.current;
     if (!cameraRef.current || !session || !session.ready || capturingRef.current) return;
     capturingRef.current = true;
@@ -677,7 +785,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const ref = await ctx.renderAsync();
       const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: FRAME_JPEG_QUALITY, base64: true });
       // Y: 案内の写真を Live にも回しているので、1秒以内に送っていれば送らない
-      if (img.base64 && Date.now() - lastLiveFrameAtRef.current >= FRAME_INTERVAL_MS - 100 && session.sendFrame(img.base64)) {
+      if (!yAppOnlyRef.current && img.base64 && Date.now() - lastLiveFrameAtRef.current >= FRAME_INTERVAL_MS - 100 && session.sendFrame(img.base64)) {
         lastLiveFrameAtRef.current = Date.now();
         setFramesSent((n) => n + 1);
       }
@@ -746,6 +854,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       yNavRef.current = null;
       readyWaitRef.current = null;
       lastLiveFrameAtRef.current = 0;
+      yAppOnlyRef.current = false;
+      yListenRef.current = false;
       setTarget(null);
       targetRef.current = null;
       setLocInfo("");
@@ -805,6 +915,12 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
             userLineRef.current = "";
           }
         },
+        onUserFinal: (text) => {
+          if (readyWaitRef.current && readyWaitRef.current.answer === null && yListenRef.current) {
+            readyWaitRef.current.answer = text;
+            addLog("user", `(はい待ち) ${text}`);
+          }
+        },
         onToolCall: (name, args) => {
           addLog("tool", `${name} ${JSON.stringify(args)}`);
           if (name === "select_product") return onSelectProduct(args);
@@ -836,7 +952,12 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     try {
       await audio.start(
         // Y: アプリが読み上げているあいだはマイクの音を送らない(読み上げを利用者の声と取り違えないため)
-        (b64, mime) => { if (!ttsBusyRef.current) session.sendAudio(b64, mime); },
+        // 12/8 深夜: Y は到着まで Live にマイクを送らない(「はい」を聞くときだけ)
+        (b64, mime) => {
+          if (ttsBusyRef.current) return;
+          if (yAppOnlyRef.current && !yListenRef.current) return;
+          session.sendAudio(b64, mime);
+        },
         (err) => addLog("error", `マイク: ${err}`),
         provider === "openai" ? OPENAI_SAMPLE_RATE : INPUT_SAMPLE_RATE,
         provider === "openai"
@@ -883,6 +1004,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     yTickRef.current = null;
     yNavRef.current = null;
     readyWaitRef.current = null;
+    yAppOnlyRef.current = false;
+    yListenRef.current = false;
     ttsBusyRef.current = false;
     ttsCountRef.current = 0;
     try { Speech.stop(); } catch (_) {}
@@ -957,7 +1080,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       )}
 
       <View style={styles.cameraBox}>
-        <CameraView ref={cameraRef} style={styles.camera} facing="back" animateShutter={false} active={running} />
+        <CameraView ref={cameraRef} style={styles.camera} facing="back" animateShutter={false} active={running}
+          onCameraReady={() => { cameraReadyRef.current = true; addLog("log", "カメラ準備完了"); }} />
       </View>
 
       <Text style={styles.status}>{status}</Text>

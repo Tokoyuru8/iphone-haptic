@@ -19,6 +19,18 @@ import {
   buildInstruction,
 } from "./liveConfig";
 
+// 話し終わりの判定(公式の既定値)。create_response: 話し終わったら返事をする
+function turnDetection(createResponse) {
+  return {
+    type: "server_vad",
+    threshold: 0.5,
+    prefix_padding_ms: 300,
+    silence_duration_ms: 500,
+    create_response: createResponse,
+    interrupt_response: true,
+  };
+}
+
 export class OpenAISession {
   // handlers: LiveSession と同じ { onStatus, onAudio, onInterrupted, onTranscript, onToolCall, onLog, onUsage, onGiveUp }
   // options: { useInstruction, useVibrateTool, instructionText, extraTools }(意味は LiveSession と同じ。extraTools は OpenAI の形)
@@ -35,6 +47,13 @@ export class OpenAISession {
     // 今の返事で音声が出たか / 関数が呼ばれたか(関数だけで終わったら、続きを話させる)
     this.respAudio = false;
     this.respTool = false;
+  }
+
+  // 利用者が話し終わったら自動で返事をするか(Y: 到着まではアプリだけが話すので false。12/8 深夜)
+  setAutoRespond(on) {
+    const ok = this.sendJson({ type: "session.update", session: { type: "realtime", audio: { input: { turn_detection: turnDetection(on) } } } });
+    if (ok) this.log(`自動の返事 ${on ? "あり" : "なし"}`);
+    return ok;
   }
 
   log(msg) {
@@ -57,14 +76,7 @@ export class OpenAISession {
           },
           noise_reduction: OPENAI_NOISE_REDUCTION ? { type: OPENAI_NOISE_REDUCTION } : null,
           // 話し終わったら返事をする。利用者が話し始めたら返事を止める(公式の既定値)
-          turn_detection: {
-            type: "server_vad",
-            threshold: 0.5,
-            prefix_padding_ms: 300,
-            silence_duration_ms: 500,
-            create_response: true,
-            interrupt_response: true,
-          },
+          turn_detection: turnDetection(true),
         },
         output: { format: { type: "audio/pcm", rate: OPENAI_SAMPLE_RATE }, voice: OPENAI_VOICE },
       },
@@ -149,6 +161,8 @@ export class OpenAISession {
         break;
       case "conversation.item.input_audio_transcription.completed":
         if (ev.transcript) this.h.onTranscript("user", ev.transcript);
+        // Y: 返事を作らないあいだ(「はい」待ち)は turnComplete が来ないので、聞き取れた言葉をそのまま渡す
+        if (ev.transcript && this.h.onUserFinal) this.h.onUserFinal(ev.transcript);
         break;
       case "response.created":
         this.respActive = true;
