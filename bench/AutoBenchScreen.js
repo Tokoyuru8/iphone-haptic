@@ -15,7 +15,7 @@ import { askOpenAI, askGemini } from "./visionClients";
 import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
 import PcUploadBox from "../upload/PcUploadBox";
 import {
-  OPENAI_VISION_MODEL, GEMINI_VISION_MODEL, BENCH_WIDTH, BENCH_JPEG_QUALITY,
+  OPENAI_VISION_MODEL, GEMINI_VISION_MODELS, BENCH_WIDTH, BENCH_JPEG_QUALITY,
   INTERVAL_CHOICES_S, SHOTS_CHOICES, buildBenchPrompt,
 } from "./visionConfig";
 
@@ -54,7 +54,8 @@ export default function AutoBenchScreen() {
   const [openaiKey, setOpenaiKey] = useState(null);
   const [geminiKey, setGeminiKey] = useState(null);
   const [useOpenai, setUseOpenai] = useState(true);
-  const [useGemini, setUseGemini] = useState(true);
+  // どの Gemini を使うか(モデル名 → オン/オフ)
+  const [useGemini, setUseGemini] = useState(Object.fromEntries(GEMINI_VISION_MODELS.map((g) => [g.model, true])));
   const [label, setLabel] = useState("");
   const [target, setTarget] = useState("");
   const [intervalS, setIntervalS] = useState(5);
@@ -138,7 +139,11 @@ export default function AutoBenchScreen() {
     }
     const models = [];
     if (useOpenai && openaiKey) models.push({ name: OPENAI_VISION_MODEL, ask: (p, b) => askOpenAI(openaiKey, p, b) });
-    if (useGemini && geminiKey) models.push({ name: GEMINI_VISION_MODEL, ask: (p, b) => askGemini(geminiKey, p, b) });
+    if (geminiKey) {
+      for (const g of GEMINI_VISION_MODELS) {
+        if (useGemini[g.model]) models.push({ name: g.model, ask: (p, b) => askGemini(geminiKey, g.model, g.thinkingLevel, p, b) });
+      }
+    }
     if (models.length === 0) {
       setStatus("送れるモデルがない(キーかスイッチを確認)");
       return;
@@ -246,10 +251,12 @@ export default function AutoBenchScreen() {
         <Text style={styles.label}>{OPENAI_VISION_MODEL}(キー {maskKey(openaiKey)})</Text>
         <Switch value={useOpenai} onValueChange={setUseOpenai} disabled={running} />
       </View>
-      <View style={styles.row}>
-        <Text style={styles.label}>{GEMINI_VISION_MODEL}(キー {maskKey(geminiKey)})</Text>
-        <Switch value={useGemini} onValueChange={setUseGemini} disabled={running} />
-      </View>
+      {GEMINI_VISION_MODELS.map((g) => (
+        <View key={g.model} style={styles.row}>
+          <Text style={styles.label}>{g.model}(考える深さ {g.thinkingLevel}、キー {maskKey(geminiKey)})</Text>
+          <Switch value={useGemini[g.model]} onValueChange={(v) => setUseGemini((prev) => ({ ...prev, [g.model]: v }))} disabled={running} />
+        </View>
+      ))}
       <Text style={styles.info}>キーは Gemini Live の画面で保存したものを使う</Text>
 
       <Pressable style={[styles.bigBtn, running ? styles.stopBtn : styles.startBtn]} onPress={running ? stop : start}>

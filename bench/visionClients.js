@@ -2,7 +2,7 @@
 // どちらも { ok, ms, json, raw, inTokens, outTokens, error } の形で返す
 import {
   OPENAI_VISION_MODEL, OPENAI_VISION_URL, OPENAI_REASONING_EFFORT,
-  GEMINI_VISION_URL, GEMINI_THINKING_LEVEL,
+  geminiUrl,
 } from "./visionConfig";
 
 function parseJson(text) {
@@ -57,10 +57,10 @@ export async function askOpenAI(apiKey, prompt, base64Jpeg) {
   }
 }
 
-export async function askGemini(apiKey, prompt, base64Jpeg) {
+export async function askGemini(apiKey, model, thinkingLevel, prompt, base64Jpeg) {
   const t0 = Date.now();
   try {
-    const res = await fetch(GEMINI_VISION_URL, {
+    const res = await fetch(geminiUrl(model), {
       method: "POST",
       // キーは URL に入れず、ヘッダーで送る(URL はログに残りやすいため)
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -73,7 +73,7 @@ export async function askGemini(apiKey, prompt, base64Jpeg) {
         }],
         generationConfig: {
           responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel: GEMINI_THINKING_LEVEL },
+          thinkingConfig: { thinkingLevel },
         },
       }),
     });

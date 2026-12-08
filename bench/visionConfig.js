@@ -19,10 +19,17 @@ export const OPENAI_VISION_MODEL = "gpt-5.6-terra"; // 中間審査の本番と�
 export const OPENAI_VISION_URL = "https://api.openai.com/v1/chat/completions";
 export const OPENAI_REASONING_EFFORT = "none"; // 本番と同じ(10/29 に平均2.29秒で採用)
 
-export const GEMINI_VISION_MODEL = "gemini-3.5-flash-lite";
-export const GEMINI_VISION_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VISION_MODEL}:generateContent`;
-export const GEMINI_THINKING_LEVEL = "MINIMAL"; // 速さ優先(本番の reasoning_effort none に合わせる)
+// 12/8 夜: Gemini は2つ比べる(レオ「Live が Gemini 4 なのに 3.5 だけなのはおかしい」)
+//   gemini-4-hydrogen: Gemini 4 の中で安い方。考える深さは low が一番浅い(minimal・なしは Gemini 4 では使えない)
+//                      料金 入力 $1.50 / 出力 $7.50
+//   gemini-3.5-flash-lite: 3.5 で一番速く安い。minimal まで浅くできる
+export const GEMINI_VISION_MODELS = [
+  { model: "gemini-4-hydrogen", thinkingLevel: "LOW" },
+  { model: "gemini-3.5-flash-lite", thinkingLevel: "MINIMAL" }, // 速さ優先(本番の reasoning_effort none に合わせる)
+];
+export function geminiUrl(model) {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
 
 // 送る写真(本番は幅800px の WebP。iPhone では JPEG にする)
 export const BENCH_WIDTH = 800;
