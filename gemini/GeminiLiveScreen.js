@@ -3,6 +3,7 @@
 // iPhone の背面カメラ → 1秒に1枚 Gemini へ。マイクの声も送る。返ってきた音声を再生する。
 // 振動はスイッチで入れる(Gemini から vibrate 関数が呼ばれたら鳴らす)
 import { useEffect, useRef, useState } from "react";
+import * as Speech from "expo-speech";
 import { StyleSheet, Text, View, TextInput, Pressable, Switch, Share, ScrollView } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
@@ -21,10 +22,14 @@ import {
 // 修論本審査版(variant="thesis")で使う
 import {
   STAGES, ASK_TARGET_AFTER_MS, ASK_TARGET_TEXT, LOCATE_EVERY_N_FRAMES,
-  SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction,
+  SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction, USES_LOCATOR,
 } from "../thesis/thesisConfig";
 import { findByExactName, neighborsOf, shelfRelation, hintToward, hintText } from "../thesis/storeDb";
 import { LOCATOR_MODELS, locate } from "../thesis/locator";
+import {
+  MODE2_AFTER_MS, SHELF_CONFIRM_N, LEVEL_TO_GAP_MS, REPEAT_MS, REPEAT_TEXTS,
+  mode1Guidance, mode2Guidance, Y_HANDOFF_TO_APP, yHandoffToLive,
+} from "../thesis/yGuide";
 
 // Z の自動の知らせ: 同じ種類を続けて送らない間隔
 const SHELF_EVENT_COOLDOWN_MS = 8000;
@@ -66,6 +71,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const frameCountRef = useRef(0);
   const locStateRef = useRef({});
   const askTimerRef = useRef(null);
+  // Y: 段階(select → mode1 → mode2wait → mode2 → live)、読み上げ中か(読み上げ中はマイクの音を Live に送らない)、振動のループ
+  const yRef = useRef({});
+  const ttsBusyRef = useRef(false);
+  const vibLoopRef = useRef(null);
   const [apiKey, setApiKey] = useState(null);
   const [keyInput, setKeyInput] = useState("");
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -163,6 +172,14 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     addLog("select", `${p.name} 棚${p.shelf} ${p.row}段 ${p.pos}番`);
     pushLine(`[目的] ${p.name}(棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目)`);
     const nb = neighborsOf(p).map((x) => x.name).join("、");
+    if (stage === "Y") {
+      yRef.current = { phase: "mode1" };
+      addLog("y", "mode1 へ");
+      return {
+        result: `決定: ${p.name}。${Y_HANDOFF_TO_APP.replace("[システム] ", "")}`,
+        scheduling: "WHEN_IDLE",
+      };
+    }
     return {
       result: `決定: ${p.name} は 棚${p.shelf} 上から${p.row}段目 左から${p.pos}番目。${nb ? `隣は ${nb}。` : ""}`,
       scheduling: "WHEN_IDLE",
@@ -187,6 +204,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const v = r.vote;
       addLog("locate", `t=${tSec} ${r.ms}ms vote=${v ? `${v.shelf}:${v.votes}/${v.total}` : "-"} found=${r.targetFound} box=${JSON.stringify(r.targetBox)} side=${r.nearerSide} gaps=${JSON.stringify(r.gaps)} ratio=${r.slantRatio ? r.slantRatio.toFixed(2) : "-"} products=${r.products.join("|")}`);
       setLocInfo(`${v ? `棚${v.shelf}(${v.votes}/${v.total})` : "棚?"}　${r.targetFound ? "目的あり" : ""}　${r.nearerSide}　${r.ms}ms`);
+      if (stage === "Y") {
+        runY(r, tgt);
+        return;
+      }
       const st = locStateRef.current;
       const now = Date.now();
       // 目的の商品が映った(= 目的の棚に着いている)。12/8 夜: 棚の多数決は目的の棚の近くでは商品が少なく決まらず、
@@ -241,6 +262,96 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     }
   };
 
+  // --- Y(中間審査の案内) ---
+  const yStopVib = () => {
+    if (vibLoopRef.current) clearTimeout(vibLoopRef.current);
+    vibLoopRef.current = null;
+  };
+  // 向きの振動を間隔をあけてくり返す(中間審査: iPhone 側で パターン→間隔→… を刻む)
+  const ySetVib = (dir, level) => {
+    const y = yRef.current;
+    if (y.vibDir === dir && y.vibLevel === level) return;
+    y.vibDir = dir;
+    y.vibLevel = level;
+    yStopVib();
+    if (!["UP", "DOWN", "LEFT", "RIGHT"].includes(dir) || !onVibrate) return;
+    const gap = LEVEL_TO_GAP_MS[level] || 1000;
+    const tick = () => {
+      if (!sessionRef.current) return;
+      onVibrate(dir);
+      vibLoopRef.current = setTimeout(tick, gap + 300);
+    };
+    tick();
+  };
+  // 決まった言い方を読み上げる(言い方が変わったとき。「前へ進んでください」は6秒ごとにくり返す)
+  const ySpeak = (text) => {
+    const y = yRef.current;
+    const now = Date.now();
+    if (text === y.lastText && !(REPEAT_TEXTS.includes(text) && now - (y.lastTextAt || 0) > REPEAT_MS)) return;
+    y.lastText = text;
+    y.lastTextAt = now;
+    addLog("y_say", text);
+    pushLine(`[アプリ] ${text}`);
+    ttsBusyRef.current = true;
+    const done = () => { ttsBusyRef.current = false; };
+    try {
+      Speech.speak(text, { language: "ja-JP", onDone: done, onStopped: done, onError: done });
+    } catch (e) {
+      done();
+      addLog("error", `読み上げ: ${e?.message}`);
+    }
+  };
+  const yToLive = (tgt) => {
+    yRef.current.phase = "live";
+    yStopVib();
+    addLog("y", "live へ");
+    sendEvent(yHandoffToLive(tgt), "auto");
+  };
+  const runY = (r, tgt) => {
+    const y = yRef.current;
+    if (!tgt || !y.phase || y.phase === "select" || y.phase === "live" || y.phase === "mode2wait") return;
+    if (r.targetFound) {
+      yToLive(tgt);
+      return;
+    }
+    if (y.phase === "mode1") {
+      const v = r.vote;
+      if (!(v && v.total >= SHELF_MIN_TOTAL && v.votes / v.total >= SHELF_MIN_RATIO)) return;
+      y.run = v.shelf === y.runShelf ? (y.run || 0) + 1 : 1;
+      y.runShelf = v.shelf;
+      if (y.run < SHELF_CONFIRM_N) return;
+      const g = mode1Guidance(v.shelf, tgt.shelf);
+      if (!g) return;
+      if (g.dir === "STOP") {
+        y.phase = "mode2wait";
+        ySpeak("この棚です。スマホを棚に向けてください");
+        addLog("y", "mode2 を待つ");
+        setTimeout(() => {
+          if (yRef.current.phase === "mode2wait") {
+            yRef.current.phase = "mode2";
+            addLog("y", "mode2 へ");
+          }
+        }, MODE2_AFTER_MS);
+        return;
+      }
+      ySpeak(g.text);
+      return;
+    }
+    // mode2
+    const g = mode2Guidance(r.products, tgt);
+    if (!g) {
+      if (!y.backSpoken) {
+        y.backSpoken = true;
+        ySpeak("一歩後ろに下がってください");
+      }
+      ySetVib("STOP", 0);
+      return;
+    }
+    y.backSpoken = false;
+    ySpeak(g.text);
+    ySetVib(g.dir, g.level);
+  };
+
   const onSaveKey = async () => {
     if (!keyInput.trim()) return;
     await saveApiKey(provider, keyInput);
@@ -264,7 +375,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: FRAME_JPEG_QUALITY, base64: true });
       if (img.base64 && session.sendFrame(img.base64)) setFramesSent((n) => n + 1);
       // 修論本審査版 Z: 数枚に1枚を位置推定にも回す
-      if (isThesis && stage === "Z" && autoLocate && img.base64) {
+      if (isThesis && USES_LOCATOR(stage) && autoLocate && img.base64) {
         frameCountRef.current += 1;
         if (frameCountRef.current % LOCATE_EVERY_N_FRAMES === 0) {
           runLocate(img.base64, ((Date.now() - startTimeRef.current) / 1000).toFixed(1));
@@ -323,6 +434,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     // 旧(12/8 まで): ログは Documents/live_<ID>_<日時>.tsv に1つだけ置いていた
     const runName = `${isThesis ? `thesis${stage}` : "live"}_${sid}_${stamp(new Date())}`;
     if (isThesis) {
+      yRef.current = { phase: "select" };
       setTarget(null);
       targetRef.current = null;
       setLocInfo("");
@@ -346,7 +458,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       setLogFileName("(保存できない)");
     }
     const P = PROVIDERS[provider];
-    addLog("start", `subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${stage === "Z" && autoLocate} locator=${locatorModel}` : ""}`);
+    addLog("start", `subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
 
     const audio = new LiveAudio();
     audioRef.current = audio;
@@ -402,7 +514,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
             useVibrateTool: useVibrate,
             proactiveVideo,
             instructionText: buildThesisInstruction(stage),
-            extraTools: stage === "Z" ? [provider === "openai" ? SELECT_TOOL_OPENAI : SELECT_TOOL_GEMINI] : [],
+            extraTools: USES_LOCATOR(stage) ? [provider === "openai" ? SELECT_TOOL_OPENAI : SELECT_TOOL_GEMINI] : [],
           }
         : { useInstruction, useVibrateTool: useVibrate, proactiveVideo }
     );
@@ -410,7 +522,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
 
     try {
       await audio.start(
-        (b64, mime) => session.sendAudio(b64, mime),
+        // Y: アプリが読み上げているあいだはマイクの音を送らない(読み上げを利用者の声と取り違えないため)
+        (b64, mime) => { if (!ttsBusyRef.current) session.sendAudio(b64, mime); },
         (err) => addLog("error", `マイク: ${err}`),
         provider === "openai" ? OPENAI_SAMPLE_RATE : INPUT_SAMPLE_RATE,
         provider === "openai"
@@ -451,6 +564,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     clockRef.current = null;
     if (askTimerRef.current) clearTimeout(askTimerRef.current);
     askTimerRef.current = null;
+    yStopVib();
+    yRef.current = {};
+    ttsBusyRef.current = false;
+    try { Speech.stop(); } catch (_) {}
     if (sessionRef.current) {
       addLog("stop", reason);
       saveLog();
@@ -566,7 +683,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
           目的: {target ? `${target.name}(棚${target.shelf} 上から${target.row}段目 左から${target.pos}番目)` : "まだ決まっていない"}
         </Text>
       )}
-      {isThesis && stage === "Z" && locInfo ? <Text style={styles.info}>位置推定: {locInfo}</Text> : null}
+      {isThesis && USES_LOCATOR(stage) && locInfo ? <Text style={styles.info}>位置推定: {locInfo}</Text> : null}
       {isThesis && stage === "Z" && running && (
         <View style={styles.eventWrap}>
           {MANUAL_EVENTS.map((ev) => (
@@ -594,7 +711,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
           <Switch value={useInstruction} onValueChange={setUseInstruction} disabled={running} />
         </View>
       )}
-      {isThesis && stage === "Z" && (
+      {isThesis && USES_LOCATOR(stage) && (
         <>
           <View style={styles.row}>
             <Text style={styles.label}>自動で位置推定して知らせる</Text>

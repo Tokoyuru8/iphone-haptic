@@ -10,7 +10,11 @@ import { LAYOUT_TEXT, productListText } from "./storeDb";
 export const STAGES = {
   X: { label: "X: DB を渡すだけ" },
   Z: { label: "Z: きっかけも送る" },
+  // 12/8 夜 レオ: 中間審査の案内(決まった言い方＋振動)をスマホに移し、目的の商品が映ってからだけ Live。thesis/yGuide.js
+  Y: { label: "Y: 中間審査の案内＋映ってから Live" },
 };
+// 位置推定(②)と select_product を使う段階
+export const USES_LOCATOR = (stage) => stage === "Z" || stage === "Y";
 
 // 開始してから「お探しの商品はありますか？」と聞かせるまで(レオ: 約5秒)
 export const ASK_TARGET_AFTER_MS = 5000;
@@ -63,7 +67,7 @@ const Z_RULES = `アプリからの知らせ:
 
 export function buildThesisInstruction(stage) {
   const parts = [BASE_INSTRUCTION, SYSTEM_INSTRUCTION, DB_RULES];
-  if (stage === "Z") parts.push(Z_RULES);
+  if (stage === "Z" || stage === "Y") parts.push(Z_RULES);
   return parts.join("\n\n");
 }
 
