@@ -52,7 +52,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
 
   useEffect(() => {
     return () => {
-      stopAll();
+      stopAll("画面を閉じた");
     };
   }, []);
 
@@ -169,7 +169,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
           addLog("log", m);
           if (m.startsWith("つなぎ直し(")) setReconnects((n) => n + 1);
         },
-        onGiveUp: () => stopAll(),
+        onGiveUp: () => stopAll("接続できない"),
       },
       { useInstruction, useVibrateTool: useVibrate, proactiveVideo }
     );
@@ -185,7 +185,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     } catch (e) {
       setStatus(`音声の準備に失敗: ${e?.message}`);
       addLog("error", e?.message);
-      await stopAll();
+      await stopAll("音声の準備に失敗");
       return;
     }
 
@@ -195,13 +195,14 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     setRunning(true);
   };
 
-  const stopAll = async () => {
+  // reason: 何がきっかけで止まったか(2026-12-08、開始0.6秒で止まった件を調べるためログに残す)
+  const stopAll = async (reason = "不明") => {
     if (frameTimerRef.current) clearInterval(frameTimerRef.current);
     if (clockRef.current) clearInterval(clockRef.current);
     frameTimerRef.current = null;
     clockRef.current = null;
     if (sessionRef.current) {
-      addLog("stop", "");
+      addLog("stop", reason);
       sessionRef.current.close();
       sessionRef.current = null;
     }
@@ -246,7 +247,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
 
       <Pressable
         style={[styles.bigBtn, running ? styles.stopBtn : styles.startBtn, !apiKey && styles.disabled]}
-        onPress={running ? stopAll : start}
+        onPress={running ? () => stopAll("停止ボタン") : start}
         disabled={!apiKey}
       >
         <Text style={styles.bigBtnText}>{running ? "停止" : "開始"}</Text>

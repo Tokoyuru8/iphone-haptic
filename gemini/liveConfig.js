@@ -22,6 +22,9 @@ export const OUTPUT_SAMPLE_RATE = 24000;
 // マイクの音をこの長さごとに送る(100ms)
 export const INPUT_CHUNK_SAMPLES = 1600;
 
+// 返事の音量の倍率(1.0 がそのまま)。大きすぎると音が割れる。12/9 に聞いて決める
+export const PLAYBACK_GAIN = 2.0;
+
 // 映像: JPEG を 1秒に1枚(公式の上限が 1 FPS)
 export const FRAME_INTERVAL_MS = 1000;
 // 送る画像の幅(px)。公式に推奨サイズの記載はないので、棚の文字が読めそうな大きさにしておく。12/9 に試して決める

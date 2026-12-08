@@ -2,7 +2,7 @@
 // マイク → 16bit PCM にして送る。返ってきた 24kHz の 16bit PCM を途切れずに再生する。
 // 使うライブラリ: react-native-audio-api (Web Audio API と同じ形)
 import { AudioContext, AudioRecorder, AudioManager } from "react-native-audio-api";
-import { INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE } from "./liveConfig";
+import { INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE, PLAYBACK_GAIN } from "./liveConfig";
 
 // --- base64 <-> バイト列(Hermes の atob/btoa に頼らず自前で持つ) ---
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -84,13 +84,18 @@ function pcm16ToFloat(bytes) {
   return out;
 }
 
-// 録音と再生を同時に使う設定。voiceChat はエコーキャンセル付き(Gemini が自分の声を拾いにくい)。
-// allowHaptics: 録音中も振動を鳴らせるようにする
+// 録音と再生を同時に使う設定。allowHaptics: 録音中も振動を鳴らせるようにする
+// 旧(2026-12-08 初版): mode "voiceChat"。通話モードは音量が電話並みに下がり、
+//   Bluetooth イヤホンに高音質(A2DP)で出なかった(レオが実機で確認)
+//   mode: "voiceChat",
+// 2026-12-08: 普通の再生モード(default)にする。
+//   - Bluetooth イヤホンがつながっていればイヤホン(A2DP)、なければ本体スピーカー(defaultToSpeaker)
+//   - エコーキャンセルはなくなるので、イヤホンを使う前提(スピーカーだと自分の声を拾うことがある)
 export function setLiveAudioSession() {
   AudioManager.setSystemOptions({
     ios: {
       category: "playAndRecord",
-      mode: "voiceChat",
+      mode: "default",
       options: ["defaultToSpeaker", "allowBluetoothA2DP"],
       allowHaptics: true,
     },
@@ -101,6 +106,7 @@ export class LiveAudio {
   constructor() {
     this.ctx = null;
     this.queue = null;
+    this.gain = null;
     this.recorder = null;
   }
 
@@ -114,6 +120,10 @@ export class LiveAudio {
     await AudioManager.setAudioSessionActivity(true);
 
     this.ctx = new AudioContext();
+    // 音量を上げる(1.0 がそのまま)。キュー → gain → スピーカー/イヤホン
+    this.gain = this.ctx.createGain();
+    this.gain.gain.value = PLAYBACK_GAIN;
+    this.gain.connect(this.ctx.destination);
     this.startQueue();
 
     this.recorder = new AudioRecorder();
@@ -141,16 +151,20 @@ export class LiveAudio {
 
   startQueue() {
     this.queue = this.ctx.createBufferQueueSource();
-    this.queue.connect(this.ctx.destination);
+    this.queue.connect(this.gain);
     this.queue.start();
   }
 
-  // Gemini から届いた音声(base64 の 24kHz PCM)を再生の列に足す
+  // Gemini/ChatGPT から届いた音声(base64 の 24kHz PCM)を再生の列に足す
+  // 2026-12-08: キューはバッファのレートと iPhone の再生レート(48kHz など)の差を直してくれず、
+  //   2倍速・高い声で流れていた(レオが実機で確認)。ここで再生レートに変換してから足す
   play(base64) {
     if (!this.ctx || !this.queue) return;
-    const samples = pcm16ToFloat(base64ToBytes(base64));
-    if (samples.length === 0) return;
-    const buffer = this.ctx.createBuffer(1, samples.length, OUTPUT_SAMPLE_RATE);
+    const raw = pcm16ToFloat(base64ToBytes(base64));
+    if (raw.length === 0) return;
+    const ctxRate = Math.round(this.ctx.sampleRate || OUTPUT_SAMPLE_RATE);
+    const samples = resample(raw, OUTPUT_SAMPLE_RATE, ctxRate);
+    const buffer = this.ctx.createBuffer(1, samples.length, ctxRate);
     buffer.copyToChannel(samples, 0);
     this.queue.enqueueBuffer(buffer);
   }
@@ -178,6 +192,7 @@ export class LiveAudio {
     try { if (this.ctx) await this.ctx.close(); } catch (_) {}
     this.recorder = null;
     this.queue = null;
+    this.gain = null;
     this.ctx = null;
     try { await AudioManager.setAudioSessionActivity(false); } catch (_) {}
   }
