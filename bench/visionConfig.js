@@ -19,13 +19,30 @@ export const OPENAI_VISION_MODEL = "gpt-5.6-terra"; // 中間審査の本番と�
 export const OPENAI_VISION_URL = "https://api.openai.com/v1/chat/completions";
 export const OPENAI_REASONING_EFFORT = "none"; // 本番と同じ(10/29 に平均2.29秒で採用)
 
+// 12/8 夜: 速そうなものだけ比べる(レオ「徹底的に調べて、速そうなやつだけで比較」)。公式のモデルページで確かめた(2026-12-08)
+//   速さの根拠: Artificial Analysis(1問あたりの時間で GPT-6 Luna (Low) が一番速い)、
+//              Requesty の実運用の集計(9〜11月、最初の文字までの中央値 Gemini 3.1 Flash-Lite 739ms、3.5 Flash-Lite 807ms、GPT-6.1 Terra 2760ms、Gemini 3.8 Flash 3577ms)
+//   gpt-5.6-terra: 今の本番(基準として残す)。$2.00 / $12.00。画像○、reasoning none ○
+//   gpt-5.6-luna : $0.20 / $1.20。画像○、reasoning none ○
+//   gpt-6-luna   : $0.10 / $0.50。画像○、reasoning none ○、Chat Completions ○
+//   外したもの: gpt-6.1-terra(実運用で中央値2.8秒)、gemini-4-hydrogen(速さのデータなし・料金高め)、gemini-3.8-flash(中央値3.6秒)
+export const OPENAI_VISION_MODELS = [
+  { model: "gpt-5.6-terra", reasoningEffort: "none" },
+  { model: "gpt-5.6-luna", reasoningEffort: "none" },
+  { model: "gpt-6-luna", reasoningEffort: "none" },
+];
+
 // 12/8 夜: Gemini は2つ比べる(レオ「Live が Gemini 4 なのに 3.5 だけなのはおかしい」)
 //   gemini-4-hydrogen: Gemini 4 の中で安い方。考える深さは low が一番浅い(minimal・なしは Gemini 4 では使えない)
 //                      料金 入力 $1.50 / 出力 $7.50
 //   gemini-3.5-flash-lite: 3.5 で一番速く安い。minimal まで浅くできる
+// 12/8 夜: 速い2つに絞る。どちらも公式に考える深さの段階の一覧がないので、送らずに既定に任せる(3.5 Flash-Lite の既定は minimal)
+//   gemini-3.1-flash-lite: $0.25 / $1.50。画像○
+//   gemini-3.5-flash-lite: $0.30 / $2.50。画像○
+//   旧: gemini-4-hydrogen(LOW)、gemini-3.8-flash(LOW)、gemini-3.5-flash-lite(MINIMAL)
 export const GEMINI_VISION_MODELS = [
-  { model: "gemini-4-hydrogen", thinkingLevel: "LOW" },
-  { model: "gemini-3.5-flash-lite", thinkingLevel: "MINIMAL" }, // 速さ優先(本番の reasoning_effort none に合わせる)
+  { model: "gemini-3.1-flash-lite", thinkingLevel: null },
+  { model: "gemini-3.5-flash-lite", thinkingLevel: null },
 ];
 export function geminiUrl(model) {
   return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;

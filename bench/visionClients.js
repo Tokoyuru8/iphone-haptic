@@ -21,16 +21,17 @@ function parseJson(text) {
 }
 
 // 本番(speech-rec navigation_fixing.py の ask_gpt_high_performance)と同じ呼び方
-export async function askOpenAI(apiKey, prompt, base64Jpeg) {
+// model / effort を省くと今の本番(gpt-5.6-terra、none)
+export async function askOpenAI(apiKey, prompt, base64Jpeg, model = OPENAI_VISION_MODEL, effort = OPENAI_REASONING_EFFORT) {
   const t0 = Date.now();
   try {
     const res = await fetch(OPENAI_VISION_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: OPENAI_VISION_MODEL,
+        model,
         response_format: { type: "json_object" },
-        reasoning_effort: OPENAI_REASONING_EFFORT,
+        reasoning_effort: effort,
         max_completion_tokens: 2000,
         messages: [
           { role: "system", content: prompt },
@@ -73,7 +74,8 @@ export async function askGemini(apiKey, model, thinkingLevel, prompt, base64Jpeg
         }],
         generationConfig: {
           responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel },
+          // thinkingLevel が null のときは送らない(モデルの既定に任せる。Flash-Lite は段階の一覧が公式にない)
+          ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
         },
       }),
     });

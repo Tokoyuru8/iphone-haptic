@@ -15,7 +15,7 @@ import { askOpenAI, askGemini } from "./visionClients";
 import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
 import PcUploadBox from "../upload/PcUploadBox";
 import {
-  OPENAI_VISION_MODEL, GEMINI_VISION_MODELS, BENCH_WIDTH, BENCH_JPEG_QUALITY,
+  OPENAI_VISION_MODELS, GEMINI_VISION_MODELS, BENCH_WIDTH, BENCH_JPEG_QUALITY,
   INTERVAL_CHOICES_S, SHOTS_CHOICES, buildBenchPrompt, slantFromGaps,
 } from "./visionConfig";
 
@@ -53,7 +53,8 @@ export default function AutoBenchScreen() {
   const [camPerm, requestCamPerm] = useCameraPermissions();
   const [openaiKey, setOpenaiKey] = useState(null);
   const [geminiKey, setGeminiKey] = useState(null);
-  const [useOpenai, setUseOpenai] = useState(true);
+  // どの ChatGPT を使うか(12/8 夜に3つへ。旧: gpt-5.6-terra だけの1つのスイッチ)
+  const [useOpenai, setUseOpenai] = useState(Object.fromEntries(OPENAI_VISION_MODELS.map((o) => [o.model, true])));
   // どの Gemini を使うか(モデル名 → オン/オフ)
   const [useGemini, setUseGemini] = useState(Object.fromEntries(GEMINI_VISION_MODELS.map((g) => [g.model, true])));
   const [label, setLabel] = useState("");
@@ -138,7 +139,11 @@ export default function AutoBenchScreen() {
       if (!r.granted) return;
     }
     const models = [];
-    if (useOpenai && openaiKey) models.push({ name: OPENAI_VISION_MODEL, ask: (p, b) => askOpenAI(openaiKey, p, b) });
+    if (openaiKey) {
+      for (const o of OPENAI_VISION_MODELS) {
+        if (useOpenai[o.model]) models.push({ name: o.model, ask: (p, b) => askOpenAI(openaiKey, p, b, o.model, o.reasoningEffort) });
+      }
+    }
     if (geminiKey) {
       for (const g of GEMINI_VISION_MODELS) {
         if (useGemini[g.model]) models.push({ name: g.model, ask: (p, b) => askGemini(geminiKey, g.model, g.thinkingLevel, p, b) });
@@ -247,13 +252,15 @@ export default function AutoBenchScreen() {
         ))}
       </View>
 
-      <View style={styles.row}>
-        <Text style={styles.label}>{OPENAI_VISION_MODEL}(キー {maskKey(openaiKey)})</Text>
-        <Switch value={useOpenai} onValueChange={setUseOpenai} disabled={running} />
-      </View>
+      {OPENAI_VISION_MODELS.map((o) => (
+        <View key={o.model} style={styles.row}>
+          <Text style={styles.label}>{o.model}(考える深さ {o.reasoningEffort}、キー {maskKey(openaiKey)})</Text>
+          <Switch value={useOpenai[o.model]} onValueChange={(v) => setUseOpenai((prev) => ({ ...prev, [o.model]: v }))} disabled={running} />
+        </View>
+      ))}
       {GEMINI_VISION_MODELS.map((g) => (
         <View key={g.model} style={styles.row}>
-          <Text style={styles.label}>{g.model}(考える深さ {g.thinkingLevel}、キー {maskKey(geminiKey)})</Text>
+          <Text style={styles.label}>{g.model}(考える深さ {g.thinkingLevel || "既定"}、キー {maskKey(geminiKey)})</Text>
           <Switch value={useGemini[g.model]} onValueChange={(v) => setUseGemini((prev) => ({ ...prev, [g.model]: v }))} disabled={running} />
         </View>
       ))}

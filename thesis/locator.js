@@ -3,11 +3,12 @@
 // 映っている商品を DB の名前で答えさせる → 多数決で「今どの棚の前か」を決める
 // 速さ・正確さでどのモデルを使うかは 12/9 に自動で測る画面で決める。それまでは画面で選ぶ
 import { askOpenAI, askGemini } from "../bench/visionClients";
-import { OPENAI_VISION_MODEL, GEMINI_VISION_MODELS, SLANT_QUESTION, slantFromGaps } from "../bench/visionConfig";
+import { OPENAI_VISION_MODELS, GEMINI_VISION_MODELS, SLANT_QUESTION, slantFromGaps } from "../bench/visionConfig";
 import { PRODUCTS, voteShelf } from "./storeDb";
 
 export const LOCATOR_MODELS = [
-  { id: "openai", label: OPENAI_VISION_MODEL, keyProvider: "openai" },
+  // 旧(12/8): { id: "openai", label: "gpt-5.6-terra" } の1つだけ
+  ...OPENAI_VISION_MODELS.map((o) => ({ id: o.model, label: o.model, keyProvider: "openai", effort: o.reasoningEffort })),
   ...GEMINI_VISION_MODELS.map((g) => ({ id: g.model, label: g.model, keyProvider: "gemini", thinkingLevel: g.thinkingLevel })),
 ];
 
@@ -37,7 +38,7 @@ export async function locate(modelId, keys, targetName, base64Jpeg) {
   if (!key) return { ok: false, ms: 0, error: `${m.keyProvider} のキーがない` };
   const prompt = buildLocatePrompt(targetName);
   const r = m.keyProvider === "openai"
-    ? await askOpenAI(key, prompt, base64Jpeg)
+    ? await askOpenAI(key, prompt, base64Jpeg, m.id, m.effort)
     : await askGemini(key, m.id, m.thinkingLevel, prompt, base64Jpeg);
   if (!r.ok) return { ok: false, ms: r.ms, error: r.error };
   const j = r.json || {};
