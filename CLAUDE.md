@@ -22,7 +22,7 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 - API キーはアプリの画面で貼り付けてキーチェーンに保存する。**コードや GitHub にキーを書かない**
 
 ## 自動で測る画面（2026-12-08〜）
-- 上の切り替えの「自動で測る」。中身は `bench/`。棚の前に置いて開始すると、決まった間隔で写真を撮り、ChatGPT 3つ（gpt-5.6-terra・gpt-5.6-luna・gpt-6-luna）と Gemini 2つ（gemini-3.1-flash-lite・gemini-3.5-flash-lite）に送って（12/8 夜、速そうなものだけに絞った。根拠は `bench/visionConfig.js`）答えと秒数を TSV に残す。写真も残す
+- 上の切り替えの「自動で測る」。中身は `bench/`。棚の前に置いて開始すると、決まった間隔で写真を撮り、ChatGPT 3つ（gpt-5.6-terra・gpt-5.6-luna・gpt-6-luna）と Gemini 4 の2つ（gemini-4-hydrogen・gemini-4-neon）に送って（12/8 夜、速そうなものだけに絞った。根拠は `bench/visionConfig.js`）答えと秒数を TSV に残す。写真も残す
 - 目的: 新しい版（スマホ1台）の画像認識にどちらを使うか、深度の代わり（文字が読めるか・商品の枠の大きさ）と斜め検知ができるかを決める
 - キーは Gemini Live の画面で保存したものを使う
 

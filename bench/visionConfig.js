@@ -36,13 +36,14 @@ export const OPENAI_VISION_MODELS = [
 //   gemini-4-hydrogen: Gemini 4 の中で安い方。考える深さは low が一番浅い(minimal・なしは Gemini 4 では使えない)
 //                      料金 入力 $1.50 / 出力 $7.50
 //   gemini-3.5-flash-lite: 3.5 で一番速く安い。minimal まで浅くできる
-// 12/8 夜: 速い2つに絞る。どちらも公式に考える深さの段階の一覧がないので、送らずに既定に任せる(3.5 Flash-Lite の既定は minimal)
-//   gemini-3.1-flash-lite: $0.25 / $1.50。画像○
-//   gemini-3.5-flash-lite: $0.30 / $2.50。画像○
-//   旧: gemini-4-hydrogen(LOW)、gemini-3.8-flash(LOW)、gemini-3.5-flash-lite(MINIMAL)
+// 12/8 夜(2): Gemini は Gemini 4 だけにする(レオ「Live が Gemini 4 になって速くなった。そこに速さの秘訣があると思う。他の Gemini は外していい」)
+//   gemini-4-hydrogen: Gemini 4 の一番安い版。$1.50 / $7.50。画像○。考える深さは low が一番浅い(公式のモデルページ)
+//   gemini-4-neon    : 公式「Carbon より端から端まで速い」。$3.00 / $15.00。画像○。考える深さの段階はページ未確認 → low で送り、使えなければ error 列に出る
+//   外したもの: gemini-4-carbon(一番賢いが遅い・高い)、gemini-4-argon(12/15 で終わり)
+//   旧(12/8 夜(1)): gemini-3.1-flash-lite・gemini-3.5-flash-lite(考える深さは既定)
 export const GEMINI_VISION_MODELS = [
-  { model: "gemini-3.1-flash-lite", thinkingLevel: null },
-  { model: "gemini-3.5-flash-lite", thinkingLevel: null },
+  { model: "gemini-4-hydrogen", thinkingLevel: "LOW" },
+  { model: "gemini-4-neon", thinkingLevel: "LOW" },
 ];
 export function geminiUrl(model) {
   return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
