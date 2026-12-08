@@ -152,7 +152,7 @@ export class LiveSession {
       for (const p of parts) {
         if (p.inlineData?.data) this.h.onAudio(p.inlineData.data);
       }
-      if (sc.outputTranscription?.text) this.h.onTranscript("gemini", sc.outputTranscription.text);
+      if (sc.outputTranscription?.text) this.h.onTranscript("model", sc.outputTranscription.text);
       if (sc.inputTranscription?.text) this.h.onTranscript("user", sc.inputTranscription.text);
       if (sc.turnComplete) this.h.onTranscript("turnComplete", "");
     }

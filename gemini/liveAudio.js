@@ -2,7 +2,7 @@
 // マイク → 16bit PCM にして送る。返ってきた 24kHz の 16bit PCM を途切れずに再生する。
 // 使うライブラリ: react-native-audio-api (Web Audio API と同じ形)
 import { AudioContext, AudioRecorder, AudioManager } from "react-native-audio-api";
-import { INPUT_SAMPLE_RATE, INPUT_CHUNK_SAMPLES, OUTPUT_SAMPLE_RATE } from "./liveConfig";
+import { INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE } from "./liveConfig";
 
 // --- base64 <-> バイト列(Hermes の atob/btoa に頼らず自前で持つ) ---
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -39,6 +39,22 @@ export function base64ToBytes(b64) {
     if (o < len) out[o++] = (n >> 16) & 255;
     if (o < len) out[o++] = (n >> 8) & 255;
     if (o < len) out[o++] = n & 255;
+  }
+  return out;
+}
+
+// 線形補間でサンプルレートを変える(ChatGPT は 24kHz ちょうどでないと受け付けないため)
+function resample(float32, fromRate, toRate) {
+  if (fromRate === toRate) return float32;
+  const outLen = Math.round((float32.length * toRate) / fromRate);
+  const out = new Float32Array(outLen);
+  const ratio = fromRate / toRate;
+  for (let i = 0; i < outLen; i++) {
+    const x = i * ratio;
+    const i0 = Math.floor(x);
+    const i1 = Math.min(i0 + 1, float32.length - 1);
+    const f = x - i0;
+    out[i] = float32[i0] * (1 - f) + float32[i1] * f;
   }
   return out;
 }
@@ -89,7 +105,9 @@ export class LiveAudio {
   }
 
   // onChunk(base64, mimeType) がマイクの音 100ms ごとに呼ばれる
-  async start(onChunk, onError) {
+  // inputRate: 送るサンプルレート(Gemini 16000 / ChatGPT 24000)
+  // exactRate: true なら端末の都合で違うレートになっても inputRate に変換してから送る
+  async start(onChunk, onError, inputRate = INPUT_SAMPLE_RATE, exactRate = false) {
     const perm = await AudioManager.requestRecordingPermissions();
     if (perm !== "Granted") throw new Error(`マイクの許可がない (${perm})`);
     setLiveAudioSession();
@@ -100,13 +118,20 @@ export class LiveAudio {
 
     this.recorder = new AudioRecorder();
     this.recorder.onAudioReady(
-      { sampleRate: INPUT_SAMPLE_RATE, bufferLength: INPUT_CHUNK_SAMPLES, channelCount: 1 },
+      { sampleRate: inputRate, bufferLength: Math.round(inputRate / 10), channelCount: 1 },
       (event) => {
         const buf = event.buffer;
-        const pcm = floatToPcm16(buf.getChannelData(0));
-        // 端末の都合で 16kHz にならないこともある。実際のレートを mimeType に書けば Gemini 側で直してくれる(公式)
-        const rate = Math.round(buf.sampleRate || INPUT_SAMPLE_RATE);
-        onChunk(bytesToBase64(pcm), `audio/pcm;rate=${rate}`);
+        // 端末の都合で指定のレートにならないこともある。
+        // Gemini: 実際のレートを mimeType に書けば Gemini 側で直してくれる(公式)
+        // ChatGPT: 24kHz しか受け付けないので、ここで変換する
+        const actual = Math.round(buf.sampleRate || inputRate);
+        let samples = buf.getChannelData(0);
+        let rate = actual;
+        if (exactRate && actual !== inputRate) {
+          samples = resample(samples, actual, inputRate);
+          rate = inputRate;
+        }
+        onChunk(bytesToBase64(floatToPcm16(samples)), `audio/pcm;rate=${rate}`);
       }
     );
     if (onError) this.recorder.onError((e) => onError(e?.message || String(e)));

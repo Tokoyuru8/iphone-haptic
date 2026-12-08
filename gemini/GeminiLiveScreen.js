@@ -1,4 +1,5 @@
 // Gemini Live 単体の条件で使う画面(2026-12-08)
+// 2026-12-08 追記: 上のボタンで Gemini と ChatGPT(OpenAI Realtime API) を切り替えられる
 // iPhone の背面カメラ → 1秒に1枚 Gemini へ。マイクの声も送る。返ってきた音声を再生する。
 // 振動はスイッチで入れる(Gemini から vibrate 関数が呼ばれたら鳴らす)
 import { useEffect, useRef, useState } from "react";
@@ -8,10 +9,20 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { File } from "expo-file-system";
 import { loadApiKey, saveApiKey, deleteApiKey, maskKey } from "./apiKeyStore";
 import { LiveSession } from "./liveSession";
+import { OpenAISession } from "./openaiSession";
 import { LiveAudio } from "./liveAudio";
-import { FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, LIVE_MODEL } from "./liveConfig";
+import {
+  FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, LIVE_MODEL,
+  INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE,
+} from "./liveConfig";
+
+const PROVIDERS = {
+  gemini: { label: "Gemini", model: LIVE_MODEL },
+  openai: { label: "ChatGPT", model: OPENAI_MODEL },
+};
 
 export default function GeminiLiveScreen({ onVibrate, onStopped }) {
+  const [provider, setProvider] = useState("gemini");
   const [apiKey, setApiKey] = useState(null);
   const [keyInput, setKeyInput] = useState("");
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -40,11 +51,16 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
   useVibrateRef.current = useVibrate;
 
   useEffect(() => {
-    loadApiKey().then((k) => setApiKey(k));
     return () => {
       stopAll();
     };
   }, []);
+
+  // 選んでいる方のキーを読み込む
+  useEffect(() => {
+    setApiKey(null);
+    loadApiKey(provider).then((k) => setApiKey(k));
+  }, [provider]);
 
   const addLog = (kind, text) => {
     const t = startTimeRef.current ? ((Date.now() - startTimeRef.current) / 1000).toFixed(1) : "0.0";
@@ -55,13 +71,13 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
 
   const onSaveKey = async () => {
     if (!keyInput.trim()) return;
-    await saveApiKey(keyInput);
+    await saveApiKey(provider, keyInput);
     setApiKey(keyInput.trim());
     setKeyInput("");
   };
 
   const onDeleteKey = async () => {
-    await deleteApiKey();
+    await deleteApiKey(provider);
     setApiKey(null);
   };
 
@@ -105,12 +121,14 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     geminiLineRef.current = "";
     userLineRef.current = "";
     startTimeRef.current = Date.now();
-    addLog("start", `model=${LIVE_MODEL} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo}`);
+    const P = PROVIDERS[provider];
+    addLog("start", `provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo}`);
 
     const audio = new LiveAudio();
     audioRef.current = audio;
 
-    const session = new LiveSession(
+    const SessionClass = provider === "openai" ? OpenAISession : LiveSession;
+    const session = new SessionClass(
       apiKey,
       {
         onStatus: (s) => {
@@ -123,7 +141,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
           addLog("interrupted", "");
         },
         onTranscript: (who, text) => {
-          if (who === "gemini") geminiLineRef.current += text;
+          if (who === "model") geminiLineRef.current += text;
           else if (who === "user") userLineRef.current += text;
           else if (who === "turnComplete") {
             if (userLineRef.current) {
@@ -131,8 +149,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
               addLog("user", userLineRef.current);
             }
             if (geminiLineRef.current) {
-              pushLine(`Gemini: ${geminiLineRef.current}`);
-              addLog("gemini", geminiLineRef.current);
+              pushLine(`${P.label}: ${geminiLineRef.current}`);
+              addLog("model", geminiLineRef.current);
             }
             geminiLineRef.current = "";
             userLineRef.current = "";
@@ -160,7 +178,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
     try {
       await audio.start(
         (b64, mime) => session.sendAudio(b64, mime),
-        (err) => addLog("error", `マイク: ${err}`)
+        (err) => addLog("error", `マイク: ${err}`),
+        provider === "openai" ? OPENAI_SAMPLE_RATE : INPUT_SAMPLE_RATE,
+        provider === "openai"
       );
     } catch (e) {
       setStatus(`音声の準備に失敗: ${e?.message}`);
@@ -201,7 +221,19 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
 
   return (
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>Gemini Live</Text>
+      <View style={styles.providerRow}>
+        {Object.entries(PROVIDERS).map(([id, p]) => (
+          <Pressable
+            key={id}
+            style={[styles.providerBtn, provider === id && styles.providerBtnActive]}
+            onPress={() => setProvider(id)}
+            disabled={running}
+          >
+            <Text style={styles.providerText}>{p.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={styles.model}>{PROVIDERS[provider].model}</Text>
 
       <View style={styles.cameraBox}>
         <CameraView ref={cameraRef} style={styles.camera} facing="back" animateShutter={false} active={running} />
@@ -234,17 +266,19 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
         <Text style={styles.label}>誘導の指示文を使う</Text>
         <Switch value={useInstruction} onValueChange={setUseInstruction} disabled={running} />
       </View>
-      <View style={styles.row}>
-        <Text style={styles.label}>映像が変わったら自分から話す</Text>
-        <Switch value={proactiveVideo} onValueChange={setProactiveVideo} disabled={running} />
-      </View>
+      {provider === "gemini" && (
+        <View style={styles.row}>
+          <Text style={styles.label}>映像が変わったら自分から話す</Text>
+          <Switch value={proactiveVideo} onValueChange={setProactiveVideo} disabled={running} />
+        </View>
+      )}
 
       <Pressable style={styles.smallBtn} onPress={shareLog}>
         <Text style={styles.smallBtnText}>ログを書き出す</Text>
       </Pressable>
 
       <View style={styles.keyBox}>
-        <Text style={styles.label}>API キー: {maskKey(apiKey)}</Text>
+        <Text style={styles.label}>{PROVIDERS[provider].label} の API キー: {maskKey(apiKey)}</Text>
         <TextInput
           style={styles.input}
           value={keyInput}
@@ -270,7 +304,11 @@ export default function GeminiLiveScreen({ onVibrate, onStopped }) {
 
 const styles = StyleSheet.create({
   scroll: { alignItems: "stretch", paddingVertical: 10, width: "100%" },
-  title: { color: "#fff", fontSize: 22, fontWeight: "bold", textAlign: "center", marginBottom: 8 },
+  providerRow: { flexDirection: "row", gap: 8, justifyContent: "center" },
+  providerBtn: { flex: 1, paddingVertical: 12, borderRadius: 8, backgroundColor: "#16213e", alignItems: "center" },
+  providerBtnActive: { backgroundColor: "#0f3460", borderWidth: 2, borderColor: "#4ecca3" },
+  providerText: { color: "#fff", fontSize: 18, fontWeight: "bold" },
+  model: { color: "#888", fontSize: 12, textAlign: "center", marginVertical: 4 },
   cameraBox: { height: 220, borderRadius: 8, overflow: "hidden", backgroundColor: "#000", marginBottom: 8 },
   camera: { flex: 1 },
   status: { color: "#4ecca3", fontSize: 18, textAlign: "center" },

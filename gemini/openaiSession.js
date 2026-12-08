@@ -1,0 +1,208 @@
+// ChatGPT(OpenAI Realtime API) との WebSocket 接続(2026-12-08)
+// LiveSession(Gemini) と同じ形にして、画面からはどちらも同じように呼べるようにする。
+// 確かめた公式 URL は liveConfig.js の OpenAI の欄
+// Gemini との違い:
+//   - 映像は流し続けられないので、画像を1枚ずつ会話に足す(conversation.item.create の input_image)
+//   - 声は 24kHz の PCM だけ
+//   - セッションは最長60分。続きからつなぎ直す仕組みはないので、切れたら新しく始める(それまでの会話は引き継がない)
+import {
+  OPENAI_WS_URL,
+  OPENAI_VOICE,
+  OPENAI_SAMPLE_RATE,
+  OPENAI_TRANSCRIBE_MODEL,
+  OPENAI_IMAGE_DETAIL,
+  OPENAI_VIBRATE_TOOL,
+  SYSTEM_INSTRUCTION,
+} from "./liveConfig";
+
+export class OpenAISession {
+  // handlers: LiveSession と同じ { onStatus, onAudio, onInterrupted, onTranscript, onToolCall, onLog, onUsage, onGiveUp }
+  // options: { useInstruction, useVibrateTool }
+  constructor(apiKey, handlers, options) {
+    this.apiKey = apiKey;
+    this.h = handlers;
+    this.opt = options;
+    this.ws = null;
+    this.ready = false;
+    this.closedByUser = false;
+    this.reconnectCount = 0;
+    this.reconnectTimer = null;
+    this.failStreak = 0;
+    // 今の返事で音声が出たか / 関数が呼ばれたか(関数だけで終わったら、続きを話させる)
+    this.respAudio = false;
+    this.respTool = false;
+  }
+
+  log(msg) {
+    if (this.h.onLog) this.h.onLog(msg);
+  }
+
+  sessionUpdate() {
+    const session = {
+      type: "realtime",
+      output_modalities: ["audio"],
+      audio: {
+        input: {
+          format: { type: "audio/pcm", rate: OPENAI_SAMPLE_RATE },
+          transcription: { model: OPENAI_TRANSCRIBE_MODEL },
+          // 話し終わったら返事をする。利用者が話し始めたら返事を止める(公式の既定値)
+          turn_detection: {
+            type: "server_vad",
+            threshold: 0.5,
+            prefix_padding_ms: 300,
+            silence_duration_ms: 500,
+            create_response: true,
+            interrupt_response: true,
+          },
+        },
+        output: { format: { type: "audio/pcm", rate: OPENAI_SAMPLE_RATE }, voice: OPENAI_VOICE },
+      },
+    };
+    if (this.opt.useInstruction) session.instructions = SYSTEM_INSTRUCTION;
+    if (this.opt.useVibrateTool) session.tools = [OPENAI_VIBRATE_TOOL];
+    return { type: "session.update", session };
+  }
+
+  connect() {
+    this.closedByUser = false;
+    this.ready = false;
+    this.h.onStatus(this.reconnectCount > 0 ? "つなぎ直し中..." : "接続中...");
+    // React Native の WebSocket は3つ目の引数でヘッダーを付けられる
+    const ws = new WebSocket(OPENAI_WS_URL, null, {
+      headers: { Authorization: `Bearer ${this.apiKey}` },
+    });
+    this.ws = ws;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify(this.sessionUpdate()));
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        this.dispatch(JSON.parse(event.data));
+      } catch (e) {
+        this.log(`受信の読み取り失敗: ${e?.message}`);
+      }
+    };
+
+    ws.onerror = (e) => {
+      this.log(`エラー: ${e?.message || "WebSocket error"}`);
+    };
+
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      const wasReady = this.ready;
+      this.ready = false;
+      this.log(`切断 code=${e?.code} ${e?.reason || ""}`);
+      if (this.closedByUser) {
+        this.h.onStatus("停止");
+        return;
+      }
+      this.failStreak = wasReady ? 0 : this.failStreak + 1;
+      if (this.failStreak >= 3) {
+        this.h.onStatus(`接続できない: ${e?.reason || "キーやモデル名を確認"}`);
+        if (this.h.onGiveUp) this.h.onGiveUp();
+        return;
+      }
+      this.h.onStatus("切断。新しくつなぎ直します");
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectCount += 1;
+        this.log(`つなぎ直し(切断) ${this.reconnectCount}回目`);
+        this.connect();
+      }, 2000);
+    };
+  }
+
+  dispatch(ev) {
+    switch (ev.type) {
+      case "session.updated":
+        if (!this.ready) {
+          this.ready = true;
+          this.failStreak = 0;
+          this.h.onStatus("接続済み");
+          this.log("接続完了");
+        }
+        break;
+      case "error":
+        this.log(`APIエラー: ${ev.error?.code || ""} ${ev.error?.message || ""}`);
+        break;
+      case "input_audio_buffer.speech_started":
+        // 利用者が話し始めた: 流れている返事の音を捨てる
+        this.h.onInterrupted();
+        break;
+      case "conversation.item.input_audio_transcription.completed":
+        if (ev.transcript) this.h.onTranscript("user", ev.transcript);
+        break;
+      case "response.created":
+        this.respAudio = false;
+        this.respTool = false;
+        break;
+      case "response.output_audio.delta":
+        this.respAudio = true;
+        if (ev.delta) this.h.onAudio(ev.delta);
+        break;
+      case "response.output_audio_transcript.delta":
+        if (ev.delta) this.h.onTranscript("model", ev.delta);
+        break;
+      case "response.function_call_arguments.done": {
+        this.respTool = true;
+        let args = {};
+        try { args = JSON.parse(ev.arguments || "{}"); } catch (_) {}
+        if (this.h.onToolCall) this.h.onToolCall(ev.name, args);
+        this.sendJson({
+          type: "conversation.item.create",
+          item: { type: "function_call_output", call_id: ev.call_id, output: JSON.stringify({ result: "ok" }) },
+        });
+        break;
+      }
+      case "response.done": {
+        const usage = ev.response?.usage;
+        if (usage && this.h.onUsage) this.h.onUsage({ totalTokenCount: usage.total_tokens });
+        this.h.onTranscript("turnComplete", "");
+        // 振動の関数だけ呼んで音声の案内がなかったときは、続きを話してもらう
+        if (this.respTool && !this.respAudio && ev.response?.status === "completed") {
+          this.sendJson({ type: "response.create" });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  sendJson(obj) {
+    if (this.ws && this.ready && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(obj));
+      return true;
+    }
+    return false;
+  }
+
+  // mimeType は使わない(24kHz に決まっている)。形を LiveSession とそろえるために受け取る
+  sendAudio(base64, _mimeType) {
+    return this.sendJson({ type: "input_audio_buffer.append", audio: base64 });
+  }
+
+  // 画像を会話に足す(これだけでは返事をしない。利用者が話したときに見て答える)
+  sendFrame(base64Jpeg) {
+    return this.sendJson({
+      type: "conversation.item.create",
+      item: {
+        type: "message",
+        role: "user",
+        content: [
+          { type: "input_image", image_url: `data:image/jpeg;base64,${base64Jpeg}`, detail: OPENAI_IMAGE_DETAIL },
+        ],
+      },
+    });
+  }
+
+  close() {
+    this.closedByUser = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    if (this.ws) {
+      try { this.ws.close(); } catch (_) {}
+    }
+  }
+}

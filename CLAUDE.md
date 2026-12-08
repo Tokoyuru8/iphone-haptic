@@ -18,4 +18,5 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 
 ## Gemini Live 画面（2026-12-08〜）
 - 上の切り替えで「Jetson 誘導」と「Gemini Live」を選ぶ。Live の中身は `gemini/`（設定は `gemini/liveConfig.js`、確かめた公式 URL もそこに書いてある）
+- Live 画面の上のボタンで Gemini と ChatGPT(OpenAI Realtime API、`gemini/openaiSession.js`)を切り替える。キーは別々に保存される
 - API キーはアプリの画面で貼り付けてキーチェーンに保存する。**コードや GitHub にキーを書かない**

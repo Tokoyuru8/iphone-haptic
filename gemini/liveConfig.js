@@ -67,3 +67,34 @@ export const SYSTEM_INSTRUCTION = `あなたは視覚障がいのある人の買
 - 商品に手が届いたら「それです」と言い、商品名を確かめて伝える。
 - 見えないとき・自信がないときは推測で案内せず、「少し右を向いてください」などカメラの向きを変えるよう頼む。
 - 似た商品(容量違い・味違い)がある場合は、ラベルの文字を読み上げて違いを伝える。`;
+
+// ---- ChatGPT(OpenAI Realtime API) の設定(2026-12-08) ----
+// 確かめた URL(platform.openai.com は developers.openai.com/api/docs に移っていた):
+//   概要            https://developers.openai.com/api/docs/guides/realtime
+//   WebSocket       https://developers.openai.com/api/docs/guides/realtime-websocket
+//   会話・画像・関数 https://developers.openai.com/api/docs/guides/realtime-conversations
+//   話し終わり検出   https://developers.openai.com/api/docs/guides/realtime-vad
+//   イベントの形     https://developers.openai.com/api/reference/resources/realtime/client-events
+//                   https://developers.openai.com/api/reference/resources/realtime/server-events
+//   モデル一覧       https://developers.openai.com/api/docs/models
+// Gemini と違って映像を流し続ける仕組みはなく、画像を1枚ずつ会話に足していく。セッションは最長60分
+export const OPENAI_MODEL = "gpt-realtime-2.1";
+export const OPENAI_WS_URL = `wss://api.openai.com/v1/realtime?model=${OPENAI_MODEL}`;
+// 送る音声も返ってくる音声も 24kHz の PCM(16kHz は受け付けない)
+export const OPENAI_SAMPLE_RATE = 24000;
+// 公式のおすすめの声は marin と cedar
+export const OPENAI_VOICE = "marin";
+export const OPENAI_TRANSCRIBE_MODEL = "gpt-4o-transcribe";
+// 画像の細かさ: auto(既定) / low / high
+export const OPENAI_IMAGE_DETAIL = "auto";
+// 振動の関数(OpenAI の形)
+export const OPENAI_VIBRATE_TOOL = {
+  type: "function",
+  name: "vibrate",
+  description: VIBRATE_TOOL.functionDeclarations[0].description,
+  parameters: {
+    type: "object",
+    properties: { pattern: { type: "string", description: "UP, DOWN, LEFT, RIGHT, GOAL のどれか" } },
+    required: ["pattern"],
+  },
+};
