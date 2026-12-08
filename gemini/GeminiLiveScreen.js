@@ -173,9 +173,12 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     if (locBusyRef.current) return;
     locBusyRef.current = true;
     try {
-      const tgt = targetRef.current;
-      const r = await locate(locatorModel, locKeysRef.current, tgt?.name, b64);
+      // asked: 問い合わせたときの目的(target_found はこれについての答え)。tgt: 答えが返ったときの目的
+      // 12/8 夜: 問い合わせ中に商品が決まると、決まる前の目的(なし)で「目的の棚は…」を付けずに送っていた
+      const asked = targetRef.current;
+      const r = await locate(locatorModel, locKeysRef.current, asked?.name, b64);
       if (!sessionRef.current) return;
+      const tgt = targetRef.current;
       if (!r.ok) {
         addLog("locate", `t=${tSec} 失敗 ${r.error}`);
         return;
@@ -185,8 +188,22 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       setLocInfo(`${v ? `棚${v.shelf}(${v.votes}/${v.total})` : "棚?"}　${r.targetFound ? "目的あり" : ""}　${r.nearerSide}　${r.ms}ms`);
       const st = locStateRef.current;
       const now = Date.now();
+      // 目的の商品が映った(= 目的の棚に着いている)。12/8 夜: 棚の多数決は目的の棚の近くでは商品が少なく決まらず、
+      // 「着いた」が「それです」の後になったので、映ったときに棚・段・列も一緒に送る
+      let foundNow = false;
+      if (tgt && asked === tgt && r.targetFound && !st.foundSent) {
+        st.foundSent = true;
+        foundNow = true;
+        const where = st.arrivedSent ? "" : `目的の棚(棚${tgt.shelf})の前に着いています。目的の商品は上から${tgt.row}段目、左から${tgt.pos}番目のはずです。`;
+        st.arrivedSent = true;
+        st.lastShelf = tgt.shelf;
+        st.lastShelfAt = now;
+        // 旧(12/8): 枠の位置(「画面の右」など)も添えていた。1回目の試しで左端に映っていたのに「右」と返り、利用者を逆へ動かしたので外す
+        // 位置は映像を見て Live が判断する。枠は log の locate に残す
+        sendEvent(`[システム] 目的の商品がカメラに映っています。${where}映像で位置を確かめて、手元の案内を始めてください。`, "auto");
+      }
       // 今どの棚の前か
-      if (v && v.total >= SHELF_MIN_TOTAL && v.votes / v.total >= SHELF_MIN_RATIO) {
+      if (!foundNow && v && v.total >= SHELF_MIN_TOTAL && v.votes / v.total >= SHELF_MIN_RATIO) {
         if (tgt && v.shelf === tgt.shelf && !st.arrivedSent) {
           st.arrivedSent = true;
           st.lastShelf = v.shelf;
@@ -198,13 +215,6 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
           const rel = tgt ? shelfRelation(v.shelf, tgt.shelf) : "";
           sendEvent(`[システム] 利用者は今、棚${v.shelf}の前にいます。${rel ? `${rel}です。` : ""}`, "auto");
         }
-      }
-      // 目的の商品が映った
-      if (tgt && r.targetFound && !st.foundSent) {
-        st.foundSent = true;
-        // 旧(12/8): 枠の位置(「画面の右」など)も添えていた。1回目の試しで左端に映っていたのに「右」と返り、利用者を逆へ動かしたので外す
-        // 位置は映像を見て Live が判断する。枠は log の locate に残す
-        sendEvent("[システム] 目的の商品がカメラに映っています。映像で位置を確かめて、手元の案内を始めてください。", "auto");
       }
       // カートが斜め(2回続けて同じ向きなら)
       const side = r.nearerSide === "LEFT" || r.nearerSide === "RIGHT" ? r.nearerSide : "";
