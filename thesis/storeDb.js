@@ -84,14 +84,19 @@ export function hintToward(names, target) {
   return { dRow: target.row - avg("row"), dPos: target.pos - avg("pos"), seen: seen.map((p) => p.name) };
 }
 
+// 1歩で横に動ける商品の数(仮。12/9 に棚の前で確かめる)。12/8 夜 レオ「3個分右と言われても分からない。右へ1歩の方が分かる」
+export const PRODUCTS_PER_STEP = 4;
+
 // 向きを言葉にする(Live への知らせ用)。ほぼ真ん中なら ""
 export function hintText(h) {
   if (!h) return "";
   const v = Math.round(Math.abs(h.dRow));
   const s = Math.round(Math.abs(h.dPos));
+  const side = h.dPos > 0 ? "右" : "左";
   const parts = [];
   if (v >= 1) parts.push(`${v}段くらい${h.dRow < 0 ? "上" : "下"}`);
-  if (s >= 1) parts.push(`${s}個分くらい${h.dPos > 0 ? "右" : "左"}`);
+  // 旧(12/8): `${s}個分くらい右`
+  if (s >= 1) parts.push(s < PRODUCTS_PER_STEP / 2 ? `少し${side}(半歩くらい)` : `${side}へ${Math.max(1, Math.round(s / PRODUCTS_PER_STEP))}歩くらい`);
   return parts.length ? parts.join("、") : "今映っている範囲の真ん中あたり";
 }
 

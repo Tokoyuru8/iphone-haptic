@@ -8,6 +8,7 @@
 import {
   OPENAI_WS_URL,
   OPENAI_VOICE,
+  OPENAI_VOICE_SPEED,
   OPENAI_SAMPLE_RATE,
   OPENAI_TRANSCRIBE_MODEL,
   OPENAI_TRANSCRIBE_LANGUAGE,
@@ -135,6 +136,8 @@ export class OpenAISession {
           this.failStreak = 0;
           this.h.onStatus("接続済み");
           this.log("接続完了");
+          this.sendJson({ type: "session.update", session: { type: "realtime", audio: { output: { speed: OPENAI_VOICE_SPEED } } } });
+          this.log(`声の速さ ${OPENAI_VOICE_SPEED} 倍を送った`);
         }
         break;
       case "error":
