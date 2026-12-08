@@ -41,6 +41,22 @@
           "microphonePermission": "容量確認の音声回答にマイクを使用します",
           "speechRecognitionPermission": "容量確認の音声回答を認識するために使用します"
         }
+      ],
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Gemini Live に棚の映像を送るためにカメラを使用します",
+          "microphonePermission": "音声での案内と容量確認の回答にマイクを使用します",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "react-native-audio-api",
+        {
+          "iosMicrophonePermission": "音声での案内と容量確認の回答にマイクを使用します",
+          "enableFFmpeg": false
+        }
       ]
     ],
     "extra": {

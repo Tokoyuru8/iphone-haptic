@@ -15,3 +15,7 @@
 
 詳しい手順とトラブル（-80046 など）は early_work の `.secretary/work/research/notes/iphone-haptic-resign-manual.md`。
 Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）。
+
+## Gemini Live 画面（2026-12-08〜）
+- 上の切り替えで「Jetson 誘導」と「Gemini Live」を選ぶ。Live の中身は `gemini/`（設定は `gemini/liveConfig.js`、確かめた公式 URL もそこに書いてある）
+- API キーはアプリの画面で貼り付けてキーチェーンに保存する。**コードや GitHub にキーを書かない**

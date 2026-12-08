@@ -6,6 +6,8 @@ import * as Haptics from "expo-better-haptics";
 import * as Speech from "expo-speech";
 // 容量ファミリー確認（2026-07-14）: 音声入力段の容量違い確認用（設計: product-family-resolution-202607.md）
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
+// Gemini Live 単体の比較条件(2026-12-08): iPhone のカメラ映像と声を Gemini Live に送る画面
+import GeminiLiveScreen from "./gemini/GeminiLiveScreen";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -322,6 +324,8 @@ async function experimentTrial(direction, intervalMs) {
 
 export default function App() {
   const [mode, setMode] = useState("test");
+  // 2026-12-08: 上の切り替えで「Jetson 誘導」と「Gemini Live」を選ぶ
+  const [screen, setScreen] = useState("jetson");
   // const [serverIp, setServerIp] = useState("192.168.1.85");  // 旧
   // 2026-11-12: 研究室の Jetson の IP を最初から入れておく(ユーザー要望)
   const [serverIp, setServerIp] = useState("172.16.11.197");
@@ -756,7 +760,23 @@ export default function App() {
         </Pressable>
       </View>}
 
-      {mode === "test" ? (
+      <View style={styles.screenRow}>
+        <Pressable style={[styles.screenBtn, screen === "jetson" && styles.modeBtnActive]} onPress={() => setScreen("jetson")}>
+          <Text style={[styles.modeBtnText, screen === "jetson" && styles.modeBtnTextActive]}>Jetson 誘導</Text>
+        </Pressable>
+        <Pressable style={[styles.screenBtn, screen === "live" && styles.modeBtnActive]} onPress={() => setScreen("live")}>
+          <Text style={[styles.modeBtnText, screen === "live" && styles.modeBtnTextActive]}>Gemini Live</Text>
+        </Pressable>
+      </View>
+
+      {screen === "live" ? (
+        <View style={styles.liveWrap}>
+          <GeminiLiveScreen
+            onVibrate={(pattern) => vibratePattern(pattern, 1.0)}
+            onStopped={restoreSpeechAudioCategory}
+          />
+        </View>
+      ) : mode === "test" ? (
         <>
           {targetName ? (
             <View style={styles.targetBox}>
@@ -920,6 +940,9 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  screenRow: { flexDirection: "row", gap: 8, marginTop: 30, marginBottom: 8 },
+  screenBtn: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 8, backgroundColor: "#16213e" },
+  liveWrap: { flex: 1, width: "100%" },
   container: {
     flex: 1,
     backgroundColor: "#1a1a2e",
