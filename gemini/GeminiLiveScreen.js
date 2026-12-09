@@ -79,9 +79,11 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const [locatorModel, setLocatorModel] = useState(LOCATOR_MODELS[0].id);
   const [locInfo, setLocInfo] = useState(""); // 位置推定の最新の結果(画面に出す)
   // 12/9 研究室 レオ: Y の「この棚です」を、映っている段の数がこれ以下のときだけにする(0 はオフ = 中間審査と同じ)
-  const [nearRows, setNearRows] = useState(0);
+  // 旧(〜12/9): const [nearRows, setNearRows] = useState(0);
+  const [nearRows, setNearRows] = useState(3); // 12/9 夜 レオ: 既定を3段に
   // 12/9 研究室 レオ: Y の到着を「目的の商品の枠が画面の何割か」で決める(0 はオフ = 真ん中のまま10秒だけ)
-  const [arriveBox, setArriveBox] = useState(0.4);
+  // 旧(〜12/9): const [arriveBox, setArriveBox] = useState(0.4);
+  const [arriveBox, setArriveBox] = useState(0.3); // 12/9 夜 レオ: 既定を3割に
   const targetRef = useRef(null);
   targetRef.current = target;
   const locKeysRef = useRef({});
@@ -1634,8 +1636,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const mmss = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
 
   // 12/9 研究室: 画面のどこでも長押し(0.5秒)で Live に質問(Y の案内中だけ。ボタンの上は各ボタンが優先)
+  // 12/9 夜: 画面全体の長押しは Y の案内中だけ(いつも付けているとスクロールと取り合って重くなった)
   return (
-    <Pressable style={{ flex: 1 }} onLongPress={yLongPress} onPressOut={yPressOut} delayLongPress={500}>
+    <Pressable style={{ flex: 1 }} onLongPress={yLongPress} onPressOut={yPressOut} delayLongPress={500} disabled={!(isThesis && running && stage === "Y")}>
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
       <View style={styles.providerRow}>
         {Object.entries(PROVIDERS).map(([id, p]) => (
@@ -1793,7 +1796,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         </>
       )}
       <View style={styles.row}>
-        <Text style={styles.label}>マイクのエコー消し(試し。スピーカーでも自分の声を拾わないか)</Text>
+        {/* 文が長いとスイッチが画面の外に押し出されていた */}
+        <Text style={[styles.label, { flexShrink: 1, marginRight: 8 }]}>マイクのエコー消し(試し)</Text>
         <Switch value={echoCancel} onValueChange={setEchoCancel} disabled={running} />
       </View>
       {provider === "gemini" && (
