@@ -456,7 +456,11 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       // 12/9 研究室 レオ: 「カオウ アタック こうきのう バイオ イーエックス ふんまつ 900グラム」と長かった → 短く
       "yomi は、選んだ商品を利用者に確かめるときに読み上げる短い日本語の呼び方です。ブランド名・味や種類・容量だけで、会社名や長い宣伝文句は入れないでください" +
       "(例: 「アヲハタ55 いちご 400グラム」「アタック 粉 900グラム」「ハインツ トマトケチャップ」)。\n" +
-      'JSON だけで答えてください: {"name": "一覧の名前そのまま" または null, "yomi": "日本語の呼び方"}';
+      // 12/9 研究室 レオ: 「ケチャップ」だけだと3つ(ハインツ400g・カゴメ180g・カゴメ500g)あって決められず、聞き直しても何が足りないか分からなかった → 候補を返す
+      // 旧(12/9 442839b): 'JSON だけで答えてください: {"name": "一覧の名前そのまま" または null, "yomi": "日本語の呼び方"}';
+      "言葉に合う商品が一覧に2つ以上あって1つに決められないときは、name を null にし、candidates に合う商品を最大4つ、" +
+      "利用者が言い分けやすい短い呼び方(ブランドと容量など。例: 「ハインツ 400グラム」「カゴメ 180グラム」)で入れてください。\n" +
+      'JSON だけで答えてください: {"name": "一覧の名前そのまま" または null, "yomi": "日本語の呼び方", "candidates": ["短い呼び方", ...] または []}';
     try {
       const t0 = Date.now();
       const res = await fetch(OPENAI_VISION_URL, {
@@ -473,8 +477,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const body = await res.json();
       const j = JSON.parse(body?.choices?.[0]?.message?.content || "{}");
       const p = j?.name ? findByExactName(String(j.name)) : null;
-      addLog("y", `商品名の照合: 「${spoken}」 → ${p ? `${p.name}(${j.yomi})` : "決められない"} ${Date.now() - t0}ms`);
-      return p ? { p, yomi: String(j.yomi || p.name) } : null;
+      const cands = !p && Array.isArray(j?.candidates) ? j.candidates.map(String).filter(Boolean).slice(0, 4) : [];
+      addLog("y", `商品名の照合: 「${spoken}」 → ${p ? `${p.name}(${j.yomi})` : cands.length >= 2 ? `候補 ${cands.join(" / ")}` : "決められない"} ${Date.now() - t0}ms`);
+      // 旧(12/9 442839b): return p ? { p, yomi: String(j.yomi || p.name) } : null;
+      return p ? { p, yomi: String(j.yomi || p.name) } : cands.length >= 2 ? { p: null, cands } : null;
     } catch (e) {
       addLog("error", `商品名の照合: ${e?.message}`);
       return null;
@@ -483,16 +489,28 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
 
   // 商品を聞いて決める(中間審査と同じく、アプリが聞いて、確かめてから案内を始める)。3回まで聞き直す
   const ySelectByVoice = async () => {
+    // 12/9 研究室: 候補が複数のときは候補を読み上げて聞き、前に言った言葉とつなげて照合する
+    let ask = "お探しの商品はありますか？";
+    let prev = "";
     for (let i = 0; i < 3; i++) {
       if (!sessionRef.current || targetRef.current) return;
-      await ySpeak(i === 0 ? "お探しの商品はありますか？" : "すみません、もう一度、商品名を言ってください");
-      const spoken = await yListenIOS(Y_HINT_WORDS);
+      // 旧(12/9 d0305db): await ySpeak(i === 0 ? "お探しの商品はありますか？" : "すみません、もう一度、商品名を言ってください");
+      await ySpeak(ask);
+      ask = "すみません、もう一度、商品名を言ってください";
+      const heard = await yListenIOS(Y_HINT_WORDS);
       if (!sessionRef.current) return;
-      addLog("user", `(商品名・iPhone の聞き取り) ${spoken}`);
-      pushLine(`あなた: ${spoken}`);
-      if (!spoken) continue;
+      addLog("user", `(商品名・iPhone の聞き取り) ${heard}`);
+      pushLine(`あなた: ${heard}`);
+      if (!heard) continue;
+      const spoken = prev ? `${prev} ${heard}` : heard;
+      prev = "";
       const r = await yResolveSpoken(spoken);
       if (!sessionRef.current) return;
+      if (r && !r.p) {
+        prev = spoken;
+        ask = `${r.cands.join("、")}があります。どれですか`;
+        continue;
+      }
       if (!r) continue;
       // 12/9 研究室 レオ: 確かめの答えが聞き取れなかったときは、商品名からではなく確かめだけ聞き直す(1回まで)
       // 旧(12/9 bc8b347): 確かめを1回聞いて、はいでなければ商品名から聞き直していた
