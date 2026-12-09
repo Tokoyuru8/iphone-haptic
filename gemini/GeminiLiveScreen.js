@@ -27,7 +27,7 @@ import {
   STAGES, ASK_TARGET_AFTER_MS, ASK_TARGET_TEXT, LOCATE_EVERY_N_FRAMES,
   SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction, USES_LOCATOR,
 } from "../thesis/thesisConfig";
-import { PRODUCTS, findByExactName, neighborsOf, shelfRelation, hintToward, hintText, fuzzyMatch, fuzzyTop, shelfContextText } from "../thesis/storeDb";
+import { SHELF_LAYOUT, PRODUCTS, findByExactName, neighborsOf, shelfRelation, hintToward, hintText, fuzzyMatch, fuzzyTop, shelfContextText } from "../thesis/storeDb";
 import { LOCATOR_MODELS, locate } from "../thesis/locator";
 // 旧(12/8 夜の最初の Y): thesis/yGuide.js の mode1Guidance / mode2Guidance / Y_HANDOFF_TO_APP / yHandoffToLive
 // 12/8 夜 作り直し(レオ「中間審査と最後の最後まで一緒に」、案1): thesis/yNav.js
@@ -346,7 +346,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   // 12/9 研究室 レオ「少し左です が 少し非 で切れる」: 読み始めから終わりまでの時間と、最後まで言えたか(止められたか)を y_tts に残す
   const ySpeak = (text) => new Promise((resolve) => {
     addLog("y_say", text);
-    if (text !== Y_SLANT_TEXT) yLastSaidRef.current = text;
+    if (text !== Y_SLANT_TEXT && !text.startsWith("カートの")) yLastSaidRef.current = text;
     // 旧(12/8 夜): yContext(text);  アプリが言った案内を Live の会話に足していた。到着まではアプリだけにしたので送らない
     pushLine(`[アプリ] ${text}`);
     ttsCountRef.current += 1;
@@ -773,8 +773,15 @@ JSON だけで答えてください:
       if (side && side === sl.prevSide && now - sl.lastSaidAt > SLANT_EVENT_COOLDOWN_MS
           && nv && nv.navMode === NAV_SHELF && !readyWaitRef.current && !yQRef.current.active) {
         sl.lastSaidAt = now;
-        addLog("y", `斜め(${side === "RIGHT" ? "右" : "左"}が近い)を2回続けて見た → 知らせる`);
-        ySpeak(Y_SLANT_TEXT);
+        // 12/9 研究室 レオ: どっちに直せばいいかを言う。A列はスマホが右向きで写真の左=カートの前、B列は左向きで写真の右=カートの前
+        // 旧(12/9 16e2510): ySpeak(Y_SLANT_TEXT);
+        const row = (SHELF_LAYOUT[nv.lastSeenShelf] || {}).side;
+        const frontNear = row === "A" ? side === "LEFT" : row === "B" ? side === "RIGHT" : null;
+        const text = frontNear === null ? Y_SLANT_TEXT
+          : frontNear ? "カートの前が棚に寄っています。カートの前を、少し棚から離してください"
+          : "カートの後ろが棚に寄っています。カートの前を、少し棚のほうへ向けてください";
+        addLog("y", `斜め(写真の${side === "RIGHT" ? "右" : "左"}が近い。${row || "?"}列)を2回続けて見た → 知らせる`);
+        ySpeak(text);
       }
       sl.prevSide = side;
     } catch (e) {

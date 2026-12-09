@@ -31,7 +31,9 @@ const CHECK_REPEAT_MS = 4000;
 const REPEAT_MS = 6000;
 export const MODE1_CENTER_RATIO = 0.5;
 export const CHECK_CENTER = 0.5;
-export const LEVEL_TO_GAP_MS = { 3: 1000, 2: 500, 1: 200 };
+// 旧(中間審査と同じ): export const LEVEL_TO_GAP_MS = { 3: 1000, 2: 500, 1: 200 };  振動の間隔は 1.3秒 / 0.8秒 / 0.5秒
+// 12/9 研究室 レオ「もっと分かりやすいくらい振動の間隔を変えていい」→ 1.5秒 / 0.7秒 / 0.3秒(遠い・中くらい・近い)
+export const LEVEL_TO_GAP_MS = { 3: 1200, 2: 400, 1: 0 };
 export const READY_WORDS = ["はい", "ハイ", "できた", "出来た", "向けた", "オッケー", "OK", "ok", "いいよ"];
 export const READY_ASK_TIMEOUT_MS = 25000;
 // 12/9 未明 レオ(案3): 文字起こしに READY_WORDS がないときは、Live 本体に聞き直させる(0.5〜1秒遅れてよい。正確さ優先)
