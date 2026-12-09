@@ -777,9 +777,13 @@ JSON だけで答えてください:
         // 旧(12/9 16e2510): ySpeak(Y_SLANT_TEXT);
         const row = (SHELF_LAYOUT[nv.lastSeenShelf] || {}).side;
         const frontNear = row === "A" ? side === "LEFT" : row === "B" ? side === "RIGHT" : null;
-        const text = frontNear === null ? Y_SLANT_TEXT
-          : frontNear ? "カートの前が棚に寄っています。カートの前を、少し棚から離してください"
-          : "カートの後ろが棚に寄っています。カートの前を、少し棚のほうへ向けてください";
+        // 旧(12/9 fb425d0): 「棚から離して/棚のほうへ」。レオ「棚の方じゃ分からない。右左の方がいい」→ カートの前を向ける左右で言う
+        // const text = frontNear === null ? Y_SLANT_TEXT
+        //   : frontNear ? "カートの前が棚に寄っています。カートの前を、少し棚から離してください"
+        //   : "カートの後ろが棚に寄っています。カートの前を、少し棚のほうへ向けてください";
+        // A列は棚が右: 前が寄っていたら前を左へ、後ろが寄っていたら前を右へ。B列は棚が左なので逆
+        const turn = frontNear === null ? null : (row === "A") === frontNear ? "左" : "右";
+        const text = turn === null ? Y_SLANT_TEXT : `カートが斜めです。カートの前を、少し${turn}に向けてください`;
         addLog("y", `斜め(写真の${side === "RIGHT" ? "右" : "左"}が近い。${row || "?"}列)を2回続けて見た → 知らせる`);
         ySpeak(text);
       }
