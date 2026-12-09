@@ -72,7 +72,8 @@ const PROVIDERS = {
 export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alone" }) {
   const isThesis = variant === "thesis";
   const [provider, setProvider] = useState("gemini");
-  const [stage, setStage] = useState("Z");
+  // 旧(〜12/9): useState("Z")。12/9 夜 レオ: X と Y だけにした
+  const [stage, setStage] = useState("Y");
   const [target, setTarget] = useState(null); // select_product で決まった商品 {shelf,row,pos,name}
   const [autoLocate, setAutoLocate] = useState(true);
   const [locatorModel, setLocatorModel] = useState(LOCATOR_MODELS[0].id);

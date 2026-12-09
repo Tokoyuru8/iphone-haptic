@@ -9,7 +9,8 @@ import { LAYOUT_TEXT, productListText } from "./storeDb";
 
 export const STAGES = {
   X: { label: "X: DB を渡すだけ" },
-  Z: { label: "Z: きっかけも送る" },
+  // 12/9 夜 レオ: 比べるのは X と Y だけ(Z は Y の判断を入れると Y とほぼ同じになるため)。コードは残す
+  // Z: { label: "Z: きっかけも送る" },
   // 12/8 夜 レオ: 中間審査の案内(決まった言い方＋振動)をスマホに移し、目的の商品が映ってからだけ Live。thesis/yGuide.js
   // Y: { label: "Y: 中間審査の案内＋映ってから Live" },  // 旧(12/8 夜の最初の版)
   // 12/8 夜 作り直し(レオ、案1): 案内は最後まで中間審査と同じ(thesis/yNav.js)。Live は商品を聞くのと、質問に答えるだけ
