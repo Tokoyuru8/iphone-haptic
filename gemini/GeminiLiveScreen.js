@@ -40,6 +40,7 @@ import {
 import { Y_SELECT_RESULT, yContextText, yArrivedText, yQuestionText, Y_SLANT_EVERY_MS, Y_SLANT_TEXT, yLongPressContext, ySelectedContext } from "../thesis/thesisConfig";
 // Z の知らせに添える「中間審査の案内なら…」には、前の Y の言い方をそのまま使う
 import { mode1Guidance, shelfToShelf } from "../thesis/yGuide";
+import { slantFromJpegBase64, SLANT_K, SLANT_WIDTH } from "../thesis/slantLines";
 import { askOpenAI, askGemini } from "../bench/visionClients";
 import { OPENAI_VISION_URL, SLANT_QUESTION, slantFromGaps } from "../bench/visionConfig";
 
@@ -733,7 +734,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     }
   };
 
-  // C: 斜めチェック(棚板2枚の間の高さを左右で測らせ、比で決める。Z と同じ測り方)。2回続けて同じ向きならアプリが決まった言い方で言う
+  // C: 斜めチェック。2回続けて同じ向きならアプリが決まった言い方で言う
+  // 12/9 夜 レオ: AI に棚板の間隔を測らせる方法(下のコメント)はほぼ当たらなかった(4〜38%)。
+  //   AI を使わず、スマホの中で棚板の線の寄り合い方を測る(thesis/slantLines.js)。12/9 の写真で 98%、通信なし・約0.1秒
+  // 旧(12/9 dc743e5): 棚板2枚の間の高さを左右で測らせ、比で決める。Z と同じ測り方
   const ySlant = async (frame) => {
     const sl = ySlantRef.current;
     sl.busy = true;
@@ -741,32 +745,47 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     const tSec = ((Date.now() - startTimeRef.current) / 1000).toFixed(1);
     let ctx = null;
     let ref = null;
+    let ctx2 = null;
+    let ref2 = null;
     try {
       ctx = ImageManipulator.manipulate(frame.uri);
       if (frame.w > 800) ctx = ctx.resize({ width: 800 });
       ref = await ctx.renderAsync();
-      const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
+      // 旧(12/9 dc743e5): const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
+      const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
       try { new File(frame.uri).delete(); } catch (_) {}
-      const prompt = `これはスーパーの棚を、買い物カートに付けた iPhone の背面カメラで撮った写真です。
-gap_left, gap_right: ${SLANT_QUESTION}
-
-JSON だけで答えてください:
-{"gap_left":0.3,"gap_right":0.3}`;
-      const m = LOCATOR_MODELS.find((x) => x.id === locatorModel) || LOCATOR_MODELS[0];
-      const key = locKeysRef.current[m.keyProvider];
-      if (!key) throw new Error(`${m.keyProvider} のキーがない`);
-      const r = m.keyProvider === "openai"
-        ? await askOpenAI(key, prompt, img.base64, m.id, m.effort)
-        : await askGemini(key, m.id, m.thinkingLevel, prompt, img.base64);
+      // 計算は 320px に縮めた写真で(JS で画素をほどくので小さくする。縮めるのはネイティブ側)
+      ctx2 = ImageManipulator.manipulate(img.uri).resize({ width: SLANT_WIDTH });
+      ref2 = await ctx2.renderAsync();
+      const small = await ref2.saveAsync({ format: SaveFormat.JPEG, compress: 0.9, base64: true });
+      try { new File(small.uri).delete(); } catch (_) {}
+      await new Promise((res) => setTimeout(res, 0));
+      const s = slantFromJpegBase64(small.base64);
+      // 旧(12/9 dc743e5): AI に聞いていた部分
+      // const prompt = `これはスーパーの棚を、買い物カートに付けた iPhone の背面カメラで撮った写真です。
+      // gap_left, gap_right: ${SLANT_QUESTION}
+      //
+      // JSON だけで答えてください:
+      // {"gap_left":0.3,"gap_right":0.3}`;
+      // const m = LOCATOR_MODELS.find((x) => x.id === locatorModel) || LOCATOR_MODELS[0];
+      // const key = locKeysRef.current[m.keyProvider];
+      // if (!key) throw new Error(`${m.keyProvider} のキーがない`);
+      // const r = m.keyProvider === "openai"
+      //   ? await askOpenAI(key, prompt, img.base64, m.id, m.effort)
+      //   : await askGemini(key, m.id, m.thinkingLevel, prompt, img.base64);
       if (framesDirRef.current && img?.uri) {
         try { new File(img.uri).move(new File(framesDirRef.current, `t${tSec.padStart(6, "0")}s.jpg`)); } catch (_) {
           try { new File(img.uri).delete(); } catch (__) {}
         }
+      } else {
+        try { new File(img.uri).delete(); } catch (_) {}
       }
-      if (!r.ok) throw new Error(r.error);
-      const j = r.json || {};
-      const s = slantFromGaps(j.gap_left, j.gap_right);
-      addLog("y_slant", `t=${tSec} ${r.ms}ms gaps=${JSON.stringify([j.gap_left ?? null, j.gap_right ?? null])} ratio=${s.ratio ? s.ratio.toFixed(2) : "-"} side=${s.side || "-"}`);
+      // 旧(12/9 dc743e5):
+      // if (!r.ok) throw new Error(r.error);
+      // const j = r.json || {};
+      // const s = slantFromGaps(j.gap_left, j.gap_right);
+      // addLog("y_slant", `t=${tSec} ${r.ms}ms gaps=${JSON.stringify([j.gap_left ?? null, j.gap_right ?? null])} ratio=${s.ratio ? s.ratio.toFixed(2) : "-"} side=${s.side || "-"}`);
+      addLog("y_slant", `t=${tSec} ${s.ms}ms k=${s.k === null ? "-" : s.k.toFixed(3)} th=${SLANT_K} lines=${s.nLines} spread=${s.spread.toFixed(2)} roll=${s.roll.toFixed(1)} sharp=${s.sharp} side=${s.side}`);
       const side = s.side === "LEFT" || s.side === "RIGHT" ? s.side : "";
       const now = Date.now();
       const nv = yNavRef.current;
@@ -794,6 +813,8 @@ JSON だけで答えてください:
     } finally {
       try { ctx?.release(); } catch (_) {}
       try { ref?.release(); } catch (_) {}
+      try { ctx2?.release(); } catch (_) {}
+      try { ref2?.release(); } catch (_) {}
       sl.busy = false;
     }
   };
