@@ -23,7 +23,9 @@ import {
 function turnDetection(createResponse) {
   return {
     type: "server_vad",
-    threshold: 0.5,
+    // threshold: 0.5,  旧(公式の既定値)
+    // 12/9 研究室 レオ: Live が自分の声(跳ね返り)や周りの声を拾って止まる・返事する → 大きくはっきりした声だけ拾うように上げる
+    threshold: 0.7,
     prefix_padding_ms: 300,
     silence_duration_ms: 500,
     create_response: createResponse,
