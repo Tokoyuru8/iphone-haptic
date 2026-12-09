@@ -116,7 +116,10 @@ export function setLiveAudioSession() {
 }
 
 export class LiveAudio {
-  constructor() {
+  // 12/9 夜 レオ: Gemini アプリはスピーカーでも普通に話せた(アプリ側でエコー消しをしている)。
+  // マイクだけ iPhone のエコー消し(voice-processing I/O)を通す設定を試す。再生の設定(mode default・A2DP)は変えない
+  constructor(opts = {}) {
+    this.echoCancel = !!opts.echoCancel;
     this.ctx = null;
     this.queue = null;
     this.gain = null;
@@ -146,6 +149,8 @@ export class LiveAudio {
 
   // マイクの音を送らないほうがよいか(スピーカーで Live の声が鳴っているあいだ＋残響ぶん0.4秒)
   micBlockedBySpeaker(now = Date.now()) {
+    // エコー消しを試すときは止めない(エコー消しだけで自分の声を拾わないかを見るため)
+    if (this.echoCancel) return false;
     return this.onSpeaker && now < (this.playEnd || 0) + 400;
   }
 
@@ -169,7 +174,8 @@ export class LiveAudio {
     this.gain.connect(this.ctx.destination);
     this.startQueue();
 
-    this.recorder = new AudioRecorder();
+    // 旧(〜12/9): this.recorder = new AudioRecorder();
+    this.recorder = new AudioRecorder(this.echoCancel ? { iosVoiceProcessing: true } : undefined);
     this.recorder.onAudioReady(
       { sampleRate: inputRate, bufferLength: Math.round(inputRate / 10), channelCount: 1 },
       (event) => {

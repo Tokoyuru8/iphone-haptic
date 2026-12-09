@@ -133,6 +133,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const [useVibrate, setUseVibrate] = useState(false);
   const [useInstruction, setUseInstruction] = useState(true);
   const [proactiveVideo, setProactiveVideo] = useState(false);
+  // 12/9 夜 レオ: マイクに iPhone のエコー消しをかける(試し。オフが今まで)
+  const [echoCancel, setEchoCancel] = useState(false);
   const [subjectId, setSubjectId] = useState("");
   const [logFileName, setLogFileName] = useState("");
 
@@ -1402,9 +1404,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       setLogFileName("(保存できない)");
     }
     const P = PROVIDERS[provider];
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} echoCancel=${echoCancel} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
 
-    const audio = new LiveAudio();
+    // 旧(〜12/9): const audio = new LiveAudio();
+    const audio = new LiveAudio({ echoCancel });
     audioRef.current = audio;
     audio.onRoute = (m) => addLog("log", m);
 
@@ -1789,6 +1792,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
           )}
         </>
       )}
+      <View style={styles.row}>
+        <Text style={styles.label}>マイクのエコー消し(試し。スピーカーでも自分の声を拾わないか)</Text>
+        <Switch value={echoCancel} onValueChange={setEchoCancel} disabled={running} />
+      </View>
       {provider === "gemini" && (
         <View style={styles.row}>
           <Text style={styles.label}>映像が変わったら自分から話す</Text>
