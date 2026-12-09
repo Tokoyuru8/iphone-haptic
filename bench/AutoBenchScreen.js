@@ -22,7 +22,8 @@ import {
 const KEEP_AWAKE_TAG = "auto-bench";
 const HEADER = [
   "label", "shot", "time", "model", "ms", "ok", "n_products", "target_found",
-  "box_w", "box_h", "text_readable", "gap_left", "gap_right", "slant", "in_tokens", "out_tokens", "image", "products", "error",
+  // 12/9 研究室: rows_visible・items_across を足した(距離がなくても近さが分かる目安を決めるため。旧はこの2列なし)
+  "box_w", "box_h", "text_readable", "rows_visible", "items_across", "gap_left", "gap_right", "slant", "in_tokens", "out_tokens", "image", "products", "error",
 ].join("\t");
 
 function stamp(d) {
@@ -44,6 +45,7 @@ function toRow(label, shot, model, r, imageName) {
     products.length, j.target_found === true ? 1 : 0,
     box ? (box[2] - box[0]).toFixed(3) : "", box ? (box[3] - box[1]).toFixed(3) : "",
     j.text_readable === true ? 1 : j.text_readable === false ? 0 : "",
+    clean(j.rows_visible), clean(j.items_across),
     clean(j.gap_left), clean(j.gap_right), slantFromGaps(j.gap_left, j.gap_right).side, r.inTokens ?? "", r.outTokens ?? "", imageName,
     clean(products.map((p) => p?.name).join(" / ")), clean(r.error),
   ].join("\t");

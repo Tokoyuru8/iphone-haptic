@@ -300,6 +300,15 @@ export class OpenAISession {
     return ok;
   }
 
+  // 12/9 研究室(Y の長押し): 自動の返事なしで聞いた利用者の声に、今すぐ答えさせる
+  requestResponse() {
+    if (this.respActive) {
+      this.pendingResponse = true;
+      return true;
+    }
+    return this.sendJson({ type: "response.create" });
+  }
+
   // 返事をさせずに、知らせを会話に足すだけ(Y: アプリが言った案内の記録。2026-12-08 夜)
   sendContext(text) {
     return this.sendJson({

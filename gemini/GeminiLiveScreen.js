@@ -76,6 +76,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const [autoLocate, setAutoLocate] = useState(true);
   const [locatorModel, setLocatorModel] = useState(LOCATOR_MODELS[0].id);
   const [locInfo, setLocInfo] = useState(""); // 位置推定の最新の結果(画面に出す)
+  // 12/9 研究室 レオ: Y の「この棚です」を、映っている段の数がこれ以下のときだけにする(0 はオフ = 中間審査と同じ)
+  const [nearRows, setNearRows] = useState(0);
   const targetRef = useRef(null);
   targetRef.current = target;
   const locKeysRef = useRef({});
@@ -448,7 +450,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       `聞き取った言葉: 「${spoken}」\n\n店の商品一覧:\n${Y_PRODUCT_NAMES.map((n) => `- ${n}`).join("\n")}\n\n` +
       "一覧から、利用者が言った商品を1つ選んでください。味・種類・容量が言葉と食い違う商品は選ばないでください。" +
       "1つに決められないときや、一覧にないときは null にしてください。\n" +
-      "yomi は、選んだ商品を利用者に確かめるときに読み上げる日本語の呼び方です(例: 「アヲハタ55 いちご 400グラム」)。\n" +
+      // 旧(12/9 442839b): "yomi は、選んだ商品を利用者に確かめるときに読み上げる日本語の呼び方です(例: 「アヲハタ55 いちご 400グラム」)。\n"
+      // 12/9 研究室 レオ: 「カオウ アタック こうきのう バイオ イーエックス ふんまつ 900グラム」と長かった → 短く
+      "yomi は、選んだ商品を利用者に確かめるときに読み上げる短い日本語の呼び方です。ブランド名・味や種類・容量だけで、会社名や長い宣伝文句は入れないでください" +
+      "(例: 「アヲハタ55 いちご 400グラム」「アタック 粉 900グラム」「ハインツ トマトケチャップ」)。\n" +
       'JSON だけで答えてください: {"name": "一覧の名前そのまま" または null, "yomi": "日本語の呼び方"}';
     try {
       const t0 = Date.now();
@@ -558,6 +563,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   // --- Y(12/8 夜 作り直し): 中間審査の main ループと同じ。0.1秒ごとに1コマ分を進める ---
   const yStartNav = (p) => {
     yNavRef.current = new YNav(p);
+    yNavRef.current.nearRows = nearRows || null;
     yReqRef.current = { busy: false, id: 0, started: 0, lastReq: 0, errUntil: 0, latest: null };
     yActRef.current = { vib: "STOP", pwm: 0, level: null, speak: null };
     ySndRef.current = { lastDir: null, lastGap: null, lastSend: 0, lastSpeak: null, goalSpoken: false, lastCtx: "" };
@@ -572,7 +578,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     sessionRef.current?.setAutoRespond?.(false);
     // 旧(12/8 深夜 f5e9d69): addLog("y", "案内を始める(モード1)。到着まではアプリだけ");
     // 旧(12/9 未明 819bfe8): addLog("y", `案内を始める(モード1)。到着まではアプリが案内。話しかけたら Live が答える=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回`);
-    addLog("y", `案内を始める(モード1)。到着まではアプリが案内。長押しで Live に質問=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回`);
+    addLog("y", `案内を始める(モード1)。到着まではアプリが案内。長押しで Live に質問=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回。近さの線引き=${nearRows ? `段${nearRows}以下` : "オフ"}`);
     yCaptureLoop();
     if (yTickRef.current) clearInterval(yTickRef.current);
     yTickRef.current = setInterval(yTick, 100);
@@ -946,7 +952,8 @@ JSON だけで答えてください:
       addLog("y", "長押し: Gemini では使えない(ChatGPT だけ)");
       return;
     }
-    yQRef.current = { active: true, t0: Date.now(), doneAt: 0, heardAt: 0 };
+    // 12/9 研究室 レオ「押しているあいだは Live、話したら案内に戻る」: holding=押している、released=指を離した、asked=Live に答えさせた
+    yQRef.current = { active: true, t0: Date.now(), doneAt: 0, heardAt: 0, holding: true, speechAt: 0, released: false, releasedAt: 0, asked: false };
     try { Speech.stop(); } catch (_) {}
     ttsCountRef.current = 0;
     ttsBusyRef.current = false;
@@ -956,7 +963,8 @@ JSON だけで答えてください:
     rq.busy = false;
     rq.latest = null;
     addLog("y", "長押し → 案内を止めて Live に質問");
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    // 旧(12/9 442839b): Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)  ここで1回だけ
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     let withPhoto = false;
     const pick = await yPickFrame();
     if (pick) {
@@ -983,11 +991,42 @@ JSON だけで答えてください:
     }
     if (!sessionRef.current || !yQRef.current.active) return;
     s.sendContext?.(yLongPressContext(yLastSaidRef.current, n.t, withPhoto));
-    await ySpeak("どうぞ");
-    if (!sessionRef.current || !yQRef.current.active) return;
-    s.setAutoRespond(true);
+    // 旧(12/9 442839b): 「どうぞ」と言い、自動の返事ありにしてマイクを開けていた(話し終わりの判定で、言い切る前に終わった扱いになった)
+    // await ySpeak("どうぞ");
+    // s.setAutoRespond(true);
+    // 12/9 研究室: 押しているあいだは返事を作らずに聞くだけ。指を離したら答えさせる(yPressOut)
     await yMicOn();
-    yQRef.current.listenAt = Date.now();
+    const q = yQRef.current;
+    if (!sessionRef.current || !q.active) return;
+    q.listenAt = Date.now();
+    if (q.holding) {
+      // マイクの準備ができた合図(2回目の振動)。ここから話してよい
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      addLog("y", "長押し: マイクの準備ができた(話してよい)");
+    } else {
+      yReleaseQ(q); // 準備の前に指を離していた
+    }
+  };
+  // 指を離したとき(長押しの質問中だけ意味がある)
+  const yPressOut = () => {
+    const q = yQRef.current;
+    if (!q.active || !q.holding) return;
+    q.holding = false;
+    if (q.listenAt) yReleaseQ(q);
+  };
+  // 離してから0.8秒待って(話し終わりの区切りが付くのを待つ)、話していれば Live に答えさせる。話していなければすぐ案内に戻る(yTick)
+  const yReleaseQ = (q) => {
+    q.releasedAt = Date.now();
+    addLog("y", `長押しを離した(押していた時間 ${((q.releasedAt - q.t0) / 1000).toFixed(1)}秒、声 ${q.speechAt || q.heardAt ? "あり" : "なし"})`);
+    setTimeout(() => {
+      if (yQRef.current !== q || !sessionRef.current) return;
+      if (q.speechAt || q.heardAt) {
+        q.asked = true;
+        sessionRef.current.requestResponse?.();
+        addLog("y", "Live に答えさせた");
+      }
+      q.released = true;
+    }, 800);
   };
 
   // iPhone 側の振動(中間審査 App.js の vibrate の受け方と同じ)
@@ -1047,9 +1086,12 @@ JSON だけで答えてください:
       const answered = q.doneAt && now > Math.max(q.doneAt, playEnd) + 500;
       // 旧(12/9 未明 819bfe8): if (!answered && now - q.t0 <= Y_Q_TIMEOUT_MS) return;
       // 12/9 研究室(長押し): 「どうぞ」のあと何も言わなければ8秒で戻る
-      const noSpeech = q.listenAt && !q.heardAt && now - q.listenAt > Y_Q_NO_SPEECH_MS;
+      // 旧(12/9 442839b): const noSpeech = q.listenAt && !q.heardAt && now - q.listenAt > Y_Q_NO_SPEECH_MS;
+      // 12/9 研究室(押しているあいだだけ聞く): 離して何も言っていなければすぐ戻る。押しっぱなしは60秒、離してからは25秒で打ち切り
+      const noSpeech = q.released && !q.asked;
+      const timedOut = q.releasedAt ? now - q.releasedAt > Y_Q_TIMEOUT_MS : now - q.t0 > 60000;
       if (!q.closing) {
-        if (!answered && !noSpeech && now - q.t0 <= Y_Q_TIMEOUT_MS) return;
+        if (!answered && !noSpeech && !timedOut) return;
         // マイクを止め終わってから案内に戻る(止めている途中にアプリが話すと、声が切れるおそれ)
         q.closing = true;
         q.why = answered ? `Live が答え終わった(${((now - q.t0) / 1000).toFixed(1)}秒)` : noSpeech ? "長押しのあと何も言わなかった" : "Live の答えが終わらない";
@@ -1314,6 +1356,8 @@ JSON だけで答えてください:
         },
         onAudio: (b64) => audio.play(b64),
         onInterrupted: () => {
+          // 12/9 研究室: 長押しのあいだに話し始めた(話し声の判定)
+          if (yQRef.current.active && !yQRef.current.speechAt) yQRef.current.speechAt = Date.now();
           audio.clearPlayback();
           addLog("interrupted", "");
         },
@@ -1334,7 +1378,9 @@ JSON だけで答えてください:
             geminiLineRef.current = "";
             userLineRef.current = "";
             // B: Live の答えが終わった(声はこのあともしばらく鳴るので、yTick が鳴り終わりを待つ)
-            if (yQRef.current.active && !yQRef.current.doneAt) yQRef.current.doneAt = Date.now();
+            // 旧(12/9 442839b): if (yQRef.current.active && !yQRef.current.doneAt) yQRef.current.doneAt = Date.now();
+            // 12/9 研究室: 指を離して答えさせたあとの返事だけを数える(前の返事の終わりで、すぐ案内に戻っていた)
+            if (yQRef.current.active && yQRef.current.asked && !yQRef.current.doneAt) yQRef.current.doneAt = Date.now();
           }
         },
         onUserFinal: (text, itemId) => {
@@ -1524,7 +1570,7 @@ JSON だけで答えてください:
 
   // 12/9 研究室: 画面のどこでも長押し(0.5秒)で Live に質問(Y の案内中だけ。ボタンの上は各ボタンが優先)
   return (
-    <Pressable style={{ flex: 1 }} onLongPress={yLongPress} delayLongPress={500}>
+    <Pressable style={{ flex: 1 }} onLongPress={yLongPress} onPressOut={yPressOut} delayLongPress={500}>
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
       <View style={styles.providerRow}>
         {Object.entries(PROVIDERS).map(([id, p]) => (
@@ -1649,6 +1695,23 @@ JSON だけで答えてください:
               </Pressable>
             ))}
           </View>
+          {stage === "Y" && (
+            <>
+              <Text style={styles.label}>近さの線引き(映っている段がこれ以下で「この棚です」。オフは中間審査と同じ)</Text>
+              <View style={styles.eventWrap}>
+                {[0, 2, 3, 4, 5].map((k) => (
+                  <Pressable
+                    key={k}
+                    style={[styles.eventBtn, nearRows === k && styles.providerBtnActive]}
+                    onPress={() => setNearRows(k)}
+                    disabled={running}
+                  >
+                    <Text style={styles.markText}>{k ? `${k}段` : "オフ"}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
         </>
       )}
       {provider === "gemini" && (

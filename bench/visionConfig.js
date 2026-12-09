@@ -63,6 +63,10 @@ export const SHOTS_CHOICES = [12, 24];
 export const SLANT_QUESTION = `棚板の間の高さ(左右の斜め=カートが棚に対して左右どちらかへ向いているかを見るため):
    写真に映っている、上下に隣り合う2枚の棚板の前の縁を1組選ぶ。その2枚の縁の上下の距離を、写真の左端寄り(gap_left)と右端寄り(gap_right)で測る(写真の高さを1とした割合)。
    カメラの上下の傾き(見下ろし・見上げ)や、写真全体の回転は無視して、この距離だけを測る。2枚の棚板が左右とも見えなければ両方 null。`;
+// 12/9 研究室 レオ: 距離(深度)がなくても近さが分かる目安。遠いほど段も商品も多く映るはず。線引きは自動で測る画面の距離ごとの写真で決める
+export const NEAR_QUESTION = `棚の近さの目安:
+   rows_visible は、写真に映っている棚の段の数(棚板で区切られた段。上下が少しだけ切れている段も1つと数える)。
+   items_across は、一番よく見える段で、横に並んで見える商品の数(同じ商品が並んでいれば1つずつ数える)。数えられなければ null。`;
 // 左右の高さの比がこれを超えたら斜めとみなす(12/9 に置き方を変えて測って決める)
 export const SLANT_RATIO = 1.12;
 export function slantFromGaps(gapLeft, gapRight) {
@@ -87,7 +91,8 @@ ${target}
 3. target_box: 目的の商品が映っていれば、その商品の枠 [左, 上, 右, 下](写真の左上が0、右下が1)。映っていなければ null。
 4. text_readable: 棚の商品の文字が、商品名を特定できるくらい読めるなら true。遠すぎる・ぼやけて読めないなら false。
 5. gap_left, gap_right: ${SLANT_QUESTION}
+6. rows_visible, items_across: ${NEAR_QUESTION}
 
 JSON だけで答えてください:
-{"products":[{"name":"...","x":0.5,"y":0.5}],"target_found":false,"target_box":null,"text_readable":true,"gap_left":0.3,"gap_right":0.3}`;
+{"products":[{"name":"...","x":0.5,"y":0.5}],"target_found":false,"target_box":null,"text_readable":true,"gap_left":0.3,"gap_right":0.3,"rows_visible":3,"items_across":5}`;
 }

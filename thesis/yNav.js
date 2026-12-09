@@ -11,7 +11,9 @@
 //   - モニターの前を「画面の暗いかたまり」で見分ける処理はない(画像処理のライブラリがない)。
 //     AI の答えに「モニター」などが出たときの「後ろに下がってください」(MONITOR_WORDS)は同じ
 //   - ブレの少ない1枚を5枚から選ぶ処理はない(撮ったらそのまま送る)
+//   - 12/9 研究室 レオ: 深度の代わりに「映っている段の数」で遠いかを見る(nearRows。オンのときだけ)
 import { SHELF_LAYOUT, positionsOf } from "./storeDb";
+import { NEAR_QUESTION } from "../bench/visionConfig";
 
 // --- 中間審査と同じ値 ---
 export const STALE_MS = 4000; // STALE_SEC: 返事がこれより遅ければ待つのをやめて撮り直す
@@ -70,6 +72,8 @@ export function buildYPrompt(targetName, wantVertical) {
     "   found: false であっても、**リスト内の別の商品が見えているなら、必ずその名前を name に出力**してください。\n" +
     "3. **中央判定**: 画面中央30%にある場合のみ screen_pos='CENTER'。\n" +
     (wantVertical ? VERTICAL_RULE : "") +
+    // 12/9 研究室 レオ: 棚を探す段階だけ、近さの目安(段の数・横の商品の数)も答えさせる(深度がないため)
+    (wantVertical ? "" : `4. **近さの目安**: ${NEAR_QUESTION}\n`) +
     "\n" +
     "JSON出力形式: {" +
     '  "camera_color": "カメラ映像の色", ' +
@@ -77,7 +81,8 @@ export function buildYPrompt(targetName, wantVertical) {
     '  "name": "見えている商品名(リスト内から特定)", ' +
     '  "shelf": X, "row": Y, "pos": Z, ' +
     '  "screen_pos": "CENTER/LEFT/RIGHT"' +
-    (wantVertical ? ', "screen_v": "TOP/MIDDLE/BOTTOM"' : "") +
+    // 旧(〜12/9 研究室): (wantVertical ? ', "screen_v": "TOP/MIDDLE/BOTTOM"' : "") +
+    (wantVertical ? ', "screen_v": "TOP/MIDDLE/BOTTOM"' : ', "rows_visible": N, "items_across": N') +
     "}"
   );
 }
@@ -186,6 +191,9 @@ function finalCheckText(data, landmark, t) {
 export class YNav {
   constructor(target) {
     this.t = target;
+    // 12/9 研究室 レオ「左に向けた瞬間に この棚です になる。距離がなくても分かる指標が欲しい」:
+    // 映っている段の数がこれより多ければ遠いとみなし、「この棚です」の代わりに「棚に近づいてください」と言う。null なら使わない
+    this.nearRows = null;
     this.navMode = NAV_SHELF;
     this.state = STATE_SEARCH;
     this.lostCounter = 0;
@@ -334,6 +342,15 @@ export class YNav {
             this.slowArmed = true;
             out.log = `${base} => この棚らしい(確認中${this.shelfMatch}回目、証拠1種類: ${[...this.confirmNames].join(",")})`;
             out.speak = "止まってください";
+          } else if (this.shelfMatch >= 2 && this.nearRows && asInt(data.rows_visible) > this.nearRows) {
+            // 12/9 研究室: 遠すぎる(段が多く映っている)。近づくまで「この棚です」にしない
+            out.vib = "STOP";
+            this.shelfMatch = 1;
+            out.log = `${base} => この棚だが遠い(段${data.rows_visible} > ${this.nearRows})。近づいてもらう`;
+            out.speak = "棚に近づいてください";
+            this.slowArmed = true;
+            out.dropInflight = true;
+            this.holdUntil = now + STOP_HOLD_MS;
           } else if (this.shelfMatch >= 2) {
             this.navMode = NAV_PICK;
             this.resetLost();
