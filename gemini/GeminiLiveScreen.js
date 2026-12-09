@@ -78,6 +78,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const [locInfo, setLocInfo] = useState(""); // 位置推定の最新の結果(画面に出す)
   // 12/9 研究室 レオ: Y の「この棚です」を、映っている段の数がこれ以下のときだけにする(0 はオフ = 中間審査と同じ)
   const [nearRows, setNearRows] = useState(0);
+  // 12/9 研究室 レオ: Y の到着を「目的の商品の枠が画面の何割か」で決める(0 はオフ = 真ん中のまま10秒だけ)
+  const [arriveBox, setArriveBox] = useState(0.4);
   const targetRef = useRef(null);
   targetRef.current = target;
   const locKeysRef = useRef({});
@@ -570,6 +572,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const yStartNav = (p) => {
     yNavRef.current = new YNav(p);
     yNavRef.current.nearRows = nearRows || null;
+    yNavRef.current.arriveBox = arriveBox || null;
     yReqRef.current = { busy: false, id: 0, started: 0, lastReq: 0, errUntil: 0, latest: null };
     yActRef.current = { vib: "STOP", pwm: 0, level: null, speak: null };
     ySndRef.current = { lastDir: null, lastGap: null, lastSend: 0, lastSpeak: null, goalSpoken: false, lastCtx: "" };
@@ -584,7 +587,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     sessionRef.current?.setAutoRespond?.(false);
     // 旧(12/8 深夜 f5e9d69): addLog("y", "案内を始める(モード1)。到着まではアプリだけ");
     // 旧(12/9 未明 819bfe8): addLog("y", `案内を始める(モード1)。到着まではアプリが案内。話しかけたら Live が答える=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回`);
-    addLog("y", `案内を始める(モード1)。到着まではアプリが案内。長押しで Live に質問=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回。近さの線引き=${nearRows ? `段${nearRows}以下` : "オフ"}`);
+    addLog("y", `案内を始める(モード1)。到着まではアプリが案内。長押しで Live に質問=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回。近さの線引き=${nearRows ? `段${nearRows}以下` : "オフ"}。到着の枠=${arriveBox ? `画面の${Math.round(arriveBox * 10)}割` : "オフ(10秒)"}`);
     yCaptureLoop();
     if (yTickRef.current) clearInterval(yTickRef.current);
     yTickRef.current = setInterval(yTick, 100);
@@ -1713,6 +1716,19 @@ JSON だけで答えてください:
                     disabled={running}
                   >
                     <Text style={styles.markText}>{k ? `${k}段` : "オフ"}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.label}>到着の枠(目的の商品の枠が画面のこの割合以上で「到着しました」。オフは真ん中のまま10秒)</Text>
+              <View style={styles.eventWrap}>
+                {[0, 0.3, 0.4, 0.5, 0.6].map((k) => (
+                  <Pressable
+                    key={k}
+                    style={[styles.eventBtn, arriveBox === k && styles.providerBtnActive]}
+                    onPress={() => setArriveBox(k)}
+                    disabled={running}
+                  >
+                    <Text style={styles.markText}>{k ? `${Math.round(k * 10)}割` : "オフ"}</Text>
                   </Pressable>
                 ))}
               </View>

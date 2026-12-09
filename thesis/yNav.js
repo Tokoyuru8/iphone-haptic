@@ -58,7 +58,9 @@ const STATE_ARRIVED = 2;
 // --- 画像認識への聞き方(ask_gpt_high_performance と同じ文。参照画像は本番 11/19〜 使っていないので付けない) ---
 const VERTICAL_RULE =
   "4. **上下判定**: name に書いた商品の、画像に映っている部分の中心が、画像の高さを3等分した" +
-  "上・中・下のどこにあるかを screen_v に TOP / MIDDLE / BOTTOM で答える。\n";
+  "上・中・下のどこにあるかを screen_v に TOP / MIDDLE / BOTTOM で答える。\n" +
+  // 12/9 研究室 レオ: 到着を「目的の商品の枠が画面の何割か」で決める(中間審査の30cmの代わり)
+  "5. **目的の商品の枠**: found が true のとき、ターゲットの枠を target_box に [左, 上, 右, 下](画像の左上が0、右下が1)で答える。found が false なら null。\n";
 export function buildYPrompt(targetName, wantVertical) {
   return (
     `ターゲット:『${targetName}』\n\n` +
@@ -82,7 +84,7 @@ export function buildYPrompt(targetName, wantVertical) {
     '  "shelf": X, "row": Y, "pos": Z, ' +
     '  "screen_pos": "CENTER/LEFT/RIGHT"' +
     // 旧(〜12/9 研究室): (wantVertical ? ', "screen_v": "TOP/MIDDLE/BOTTOM"' : "") +
-    (wantVertical ? ', "screen_v": "TOP/MIDDLE/BOTTOM"' : ', "rows_visible": N, "items_across": N') +
+    (wantVertical ? ', "screen_v": "TOP/MIDDLE/BOTTOM", "target_box": [0.4, 0.3, 0.6, 0.7] または null' : ', "rows_visible": N, "items_across": N') +
     "}"
   );
 }
@@ -194,6 +196,9 @@ export class YNav {
     // 12/9 研究室 レオ「左に向けた瞬間に この棚です になる。距離がなくても分かる指標が欲しい」:
     // 映っている段の数がこれより多ければ遠いとみなし、「この棚です」の代わりに「棚に近づいてください」と言う。null なら使わない
     this.nearRows = null;
+    // 12/9 研究室 レオ: 到着を枠の大きさで決める。目的の商品の枠の幅か高さの大きい方が、画面のこの割合以上になったら到着。null なら使わない(真ん中のまま10秒だけ)
+    this.arriveBox = null;
+    this.lastBoxSize = null;
     this.navMode = NAV_SHELF;
     this.state = STATE_SEARCH;
     this.lostCounter = 0;
@@ -503,10 +508,17 @@ export class YNav {
       if (!this.inGoal && this.arriveSince !== null && now - this.arriveSince >= ARRIVE_MAX_MS) {
         this.inGoal = true;
       }
+      // 12/9 研究室: 枠が十分大きければ(=近ければ)10秒を待たずに到着。10秒は予備として残す
+      if (!this.inGoal && this.arriveBox && this.lastBoxSize !== null && this.lastBoxSize >= this.arriveBox) {
+        this.inGoal = true;
+      }
       if (!this.inGoal) {
         out.vib = "FORWARD";
         out.pwm = 0; // 距離が測れないときの中間審査と同じ(前へ進む振動は鳴らない)
-        out.log = "距離合わせ中(距離なし。真ん中のまま10秒で到着)";
+        // 旧(12/9 d0305db): out.log = "距離合わせ中(距離なし。真ん中のまま10秒で到着)";
+        out.log = this.arriveBox
+          ? `距離合わせ中(枠 ${this.lastBoxSize === null ? "-" : this.lastBoxSize.toFixed(2)} / 線 ${this.arriveBox}。届かなければ真ん中のまま10秒で到着)`
+          : "距離合わせ中(距離なし。真ん中のまま10秒で到着)";
         if (!this.forwardSpoken) {
           out.speak = "少し前方に進んでください";
           this.forwardSpoken = true;
@@ -531,6 +543,11 @@ export class YNav {
         data.row = t.row;
         data.pos = t.pos;
         base += " (目標の名前なので見つけた扱い)";
+      }
+      // 12/9 研究室: 目的の商品の枠の大きさ(幅か高さの大きい方。画面の割合)。見つけていなければ null
+      {
+        const b = Array.isArray(data.target_box) && data.target_box.length === 4 ? data.target_box.map(Number) : null;
+        this.lastBoxSize = data.found && b && b.every((x) => Number.isFinite(x)) ? Math.max(Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1])) : null;
       }
       if (data.found) {
         this.lostCounter = 0;
