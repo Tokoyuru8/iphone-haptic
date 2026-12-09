@@ -347,7 +347,8 @@ export class YNav {
             out.vib = "STOP";
             this.shelfMatch = 1;
             out.log = `${base} => この棚だが遠い(段${data.rows_visible} > ${this.nearRows})。近づいてもらう`;
-            out.speak = "棚に近づいてください";
+            // 旧(12/9 bc8b347): out.speak = "棚に近づいてください";  どちらの棚か分からなかった
+            out.speak = `${side}側の棚に近づいてください`;
             this.slowArmed = true;
             out.dropInflight = true;
             this.holdUntil = now + STOP_HOLD_MS;

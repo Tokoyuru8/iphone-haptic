@@ -8,6 +8,9 @@ on:
 jobs:
   build:
     runs-on: macos-latest
+    # 12/9 研究室: どの版で回したかをログに残す(アプリが開始のときに書く。EXPO_PUBLIC_ は JS に埋め込まれる)
+    env:
+      EXPO_PUBLIC_GIT_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
 

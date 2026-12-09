@@ -492,11 +492,17 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const r = await yResolveSpoken(spoken);
       if (!sessionRef.current) return;
       if (!r) continue;
-      await ySpeak(`${r.yomi}ですね。合っていれば、はいと言ってください`);
-      const ans = await yListenIOS(["はい", "いいえ"]);
-      if (!sessionRef.current) return;
-      addLog("user", `(商品の確認・iPhone の聞き取り) ${ans}`);
-      pushLine(`あなた: ${ans}`);
+      // 12/9 研究室 レオ: 確かめの答えが聞き取れなかったときは、商品名からではなく確かめだけ聞き直す(1回まで)
+      // 旧(12/9 bc8b347): 確かめを1回聞いて、はいでなければ商品名から聞き直していた
+      let ans = "";
+      for (let k = 0; k < 2; k++) {
+        await ySpeak(k === 0 ? `${r.yomi}ですね。合っていれば、はいと言ってください` : `${r.yomi}で合っていますか。はいか、いいえで答えてください`);
+        ans = await yListenIOS(["はい", "いいえ"]);
+        if (!sessionRef.current) return;
+        addLog("user", `(商品の確認・iPhone の聞き取り) ${ans}`);
+        pushLine(`あなた: ${ans}`);
+        if (ans) break;
+      }
       if (READY_WORDS.some((w) => ans.includes(w)) && !ans.includes("いいえ")) {
         onSelectProduct({ name: r.p.name }, "voice");
         return;
@@ -1340,7 +1346,7 @@ JSON だけで答えてください:
       setLogFileName("(保存できない)");
     }
     const P = PROVIDERS[provider];
-    addLog("start", `subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
 
     const audio = new LiveAudio();
     audioRef.current = audio;
