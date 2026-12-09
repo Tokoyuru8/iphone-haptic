@@ -4,6 +4,9 @@
 // 振動はスイッチで入れる(Gemini から vibrate 関数が呼ばれたら鳴らす)
 import { useEffect, useRef, useState } from "react";
 import * as Speech from "expo-speech";
+import * as Haptics from "expo-haptics";
+// 12/9 研究室 レオ「商品名の聞き取りは前のやり方がいい」: Y は iPhone の音声認識で聞く(中間審査の App.js と同じ部品)
+import { ExpoSpeechRecognitionModule } from "expo-speech-recognition";
 import { StyleSheet, Text, View, TextInput, Pressable, Switch, Share, ScrollView } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
@@ -24,7 +27,7 @@ import {
   STAGES, ASK_TARGET_AFTER_MS, ASK_TARGET_TEXT, LOCATE_EVERY_N_FRAMES,
   SELECT_TOOL_GEMINI, SELECT_TOOL_OPENAI, MANUAL_EVENTS, buildThesisInstruction, USES_LOCATOR,
 } from "../thesis/thesisConfig";
-import { findByExactName, neighborsOf, shelfRelation, hintToward, hintText, fuzzyMatch, fuzzyTop, shelfContextText } from "../thesis/storeDb";
+import { PRODUCTS, findByExactName, neighborsOf, shelfRelation, hintToward, hintText, fuzzyMatch, fuzzyTop, shelfContextText } from "../thesis/storeDb";
 import { LOCATOR_MODELS, locate } from "../thesis/locator";
 // 旧(12/8 夜の最初の Y): thesis/yGuide.js の mode1Guidance / mode2Guidance / Y_HANDOFF_TO_APP / yHandoffToLive
 // 12/8 夜 作り直し(レオ「中間審査と最後の最後まで一緒に」、案1): thesis/yNav.js
@@ -33,7 +36,8 @@ import {
   LEVEL_TO_GAP_MS, READY_WORDS, READY_ASK_TIMEOUT_MS, READY_REASK_TEXT, GOAL_TEXT, speakAllowed, READY_JUDGE_INSTRUCTIONS,
 } from "../thesis/yNav";
 // 旧(12/8 深夜 f5e9d69): import { Y_SELECT_RESULT, yContextText, yArrivedText } from "../thesis/thesisConfig";
-import { Y_SELECT_RESULT, yContextText, yArrivedText, yQuestionText, Y_SLANT_EVERY_MS, Y_SLANT_TEXT } from "../thesis/thesisConfig";
+// 旧(12/9 未明 819bfe8): import { Y_SELECT_RESULT, yContextText, yArrivedText, yQuestionText, Y_SLANT_EVERY_MS, Y_SLANT_TEXT } from "../thesis/thesisConfig";
+import { Y_SELECT_RESULT, yContextText, yArrivedText, yQuestionText, Y_SLANT_EVERY_MS, Y_SLANT_TEXT, yLongPressContext, ySelectedContext } from "../thesis/thesisConfig";
 // Z の知らせに添える「中間審査の案内なら…」には、前の Y の言い方をそのまま使う
 import { mode1Guidance, shelfToShelf } from "../thesis/yGuide";
 import { askOpenAI, askGemini } from "../bench/visionClients";
@@ -103,6 +107,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   // 12/8 深夜 レオ「B＋C 軽い版」
   // B: 案内の途中で利用者が話しかけたら、アプリは止まって Live に答えさせる(ChatGPT だけ。返事を作らない設定にできるため)
   const yQRef = useRef({ active: false });
+  // 12/9 研究室: Y は Live のマイク(と Live の声の再生)を、長押しの質問と到着のあとだけ動かす
+  // (案内中に動かすと、マイクの音で Live 側の割り込みが起き、アプリの声が途中で切れていた疑い。iPhone の音声認識とも取り合いになる)
+  const micStartRef = useRef(null); // マイクを始める関数(startInner で作る)
+  const micOnRef = useRef(false);
   const yLastSaidRef = useRef("");
   // C: 数秒に1回、案内とは別の呼び出しで斜めを見る(中間審査の聞き方は変えない)
   const ySlantRef = useRef({ busy: false, last: 0, prevSide: "", lastSaidAt: 0 });
@@ -190,7 +198,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   };
 
   // Live が select_product を呼んだとき
-  const onSelectProduct = (args) => {
+  // source: "live"(Live が select_product を呼んだ) / "voice"(12/9 研究室 Y: アプリが iPhone の音声認識で聞いて決めた)
+  const onSelectProduct = (args, source = "live") => {
     const p = findByExactName(String(args.name || ""));
     if (!p) {
       addLog("select", `一覧にない: ${args.name}`);
@@ -205,6 +214,11 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     const nb = neighborsOf(p).map((x) => x.name).join("、");
     if (stage === "Y") {
       // 旧(12/8 夜の最初の Y): yRef.current = { phase: "mode1" } にして、位置推定(Z と同じ)の結果で言い方を決めていた
+      if (source === "voice") {
+        try { sessionRef.current?.sendContext?.(ySelectedContext(p)); } catch (_) {}
+        yStartNav(p);
+        return null;
+      }
       yStartNav(p);
       return { result: `決定: ${p.name}。${Y_SELECT_RESULT}`, scheduling: "WHEN_IDLE" };
     }
@@ -324,7 +338,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   };
   // 決まった言い方を読み上げる。読み上げは順番待ちになるので、残りの数で「読み上げ中」を決める(読み上げ中はマイクを送らない)
   // 旧(12/8 夜の最初の Y): ここで同じ文を弾き、「前へ進んでください」だけ6秒ごとに言い直していた。今は中間審査と同じく yTick が決める
-  const ySpeak = (text) => {
+  // 12/9 研究室: 言い終わったら解決する Promise を返す(商品名を聞くとき、言い終わってから聞き取りを始めるため)
+  // 12/9 研究室 レオ「少し左です が 少し非 で切れる」: 読み始めから終わりまでの時間と、最後まで言えたか(止められたか)を y_tts に残す
+  const ySpeak = (text) => new Promise((resolve) => {
     addLog("y_say", text);
     if (text !== Y_SLANT_TEXT) yLastSaidRef.current = text;
     // 旧(12/8 夜): yContext(text);  アプリが言った案内を Live の会話に足していた。到着まではアプリだけにしたので送らない
@@ -332,17 +348,158 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     ttsCountRef.current += 1;
     ttsBusyRef.current = true;
     let finished = false;
-    const done = () => {
+    let startedAt = 0;
+    const done = (how) => () => {
       if (finished) return;
       finished = true;
       ttsCountRef.current = Math.max(0, ttsCountRef.current - 1);
       ttsBusyRef.current = ttsCountRef.current > 0;
+      addLog("y_tts", `${text} ${startedAt ? `${Date.now() - startedAt}ms` : "始まる前"} ${how}`);
+      resolve(how);
     };
     try {
-      Speech.speak(text, { language: "ja-JP", onDone: done, onStopped: done, onError: done });
+      Speech.speak(text, {
+        language: "ja-JP",
+        onStart: () => { startedAt = Date.now(); },
+        onDone: done("最後まで"),
+        onStopped: done("止められた"),
+        onError: done("エラー"),
+      });
     } catch (e) {
-      done();
+      done("エラー")();
       addLog("error", `読み上げ: ${e?.message}`);
+    }
+  });
+
+  // --- 12/9 研究室: iPhone の音声認識で聞く(中間審査 App.js の確認の聞き取りと同じ設定) ---
+  // 言い終わってから 0.3秒待って聞き始め、最後の文字から1.5秒無音で終わり、10秒で打ち切る。聞き取れた文字(なければ "")を返す
+  // 聞き始めの「ピッ」と振動は App.js の "start" の受け取りが鳴らす(同じ部品なので、どの画面でも鳴る)
+  const Y_LISTEN_DELAY_MS = 300; // App.js CONFIRM_LISTEN_DELAY_MS
+  const Y_LISTEN_SILENCE_MS = 1500; // App.js CONFIRM_SILENCE_MS
+  const Y_LISTEN_MAX_MS = 10000; // App.js CONFIRM_MAX_LISTEN_MS
+  const yListenIOS = (hintWords = []) => new Promise((resolve) => {
+    let text = "";
+    let finished = false;
+    let silenceTimer = null;
+    let maxTimer = null;
+    const subs = [];
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (silenceTimer) clearTimeout(silenceTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+      for (const s of subs) { try { s.remove(); } catch (_) {} }
+      // App.js restoreSpeechAudioCategory と同じ: 読み上げをイヤホン(メディア音量)に戻す
+      try { ExpoSpeechRecognitionModule.setCategoryIOS({ category: "playback", categoryOptions: [], mode: "default" }); } catch (_) {}
+      resolve(text);
+    };
+    const stopRec = () => { try { ExpoSpeechRecognitionModule.stop(); } catch (_) {} };
+    try {
+      subs.push(ExpoSpeechRecognitionModule.addListener("result", (ev) => {
+        const tr = ev?.results?.[0]?.transcript || "";
+        if (!tr) return;
+        text = tr;
+        if (silenceTimer) clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(stopRec, Y_LISTEN_SILENCE_MS);
+      }));
+      // 最終結果が end のあとに届くことがあるので少し待つ(App.js CONFIRM_END_WAIT_MS)
+      subs.push(ExpoSpeechRecognitionModule.addListener("end", () => setTimeout(finish, 400)));
+      subs.push(ExpoSpeechRecognitionModule.addListener("error", (ev) => {
+        addLog("error", `音声認識: ${ev?.error || ""} ${ev?.message || ""}`);
+        setTimeout(finish, 800);
+      }));
+    } catch (e) {
+      addLog("error", `音声認識の準備: ${e?.message}`);
+      finish();
+      return;
+    }
+    setTimeout(() => {
+      if (finished || !sessionRef.current) { finish(); return; }
+      try {
+        ExpoSpeechRecognitionModule.start({
+          lang: "ja-JP",
+          interimResults: true,
+          continuous: true,
+          contextualStrings: hintWords,
+          iosCategory: { category: "playAndRecord", categoryOptions: ["defaultToSpeaker"] },
+        });
+      } catch (e) {
+        addLog("error", `音声認識の開始: ${e?.message}`);
+        finish();
+        return;
+      }
+      maxTimer = setTimeout(stopRec, Y_LISTEN_MAX_MS);
+    }, Y_LISTEN_DELAY_MS);
+  });
+
+  // 聞き取った言葉から DB の商品を1つ選ぶ(DB の名前は英語なので、文字だけの AI に一覧から選ばせ、読み上げ用の日本語名も返させる)
+  const Y_PRODUCT_NAMES = [...new Set(PRODUCTS.map((p) => p.name))];
+  // 音声認識に渡す候補の言葉(棚の主な商品の呼び方。数字の聞き取りもよくする)
+  const Y_HINT_WORDS = [
+    "アヲハタ", "いちご", "ブルーベリー", "オレンジマーマレード", "ハインツ", "トマトケチャップ", "アタック", "粉", "洗剤",
+    "カルビー", "じゃがビー", "うすしお", "ネスカフェ", "ゴールドブレンド", "ココア", "ケロッグ", "オールブラン", "トワイニング",
+    "400グラム", "150グラム", "55",
+  ];
+  const yResolveSpoken = async (spoken) => {
+    const key = locKeysRef.current.openai;
+    if (!key || !spoken) return null;
+    const prompt =
+      "スーパーで、視覚障がいのある利用者が探している商品を声で言いました(iPhone の音声認識の文字なので、聞き違いがあり得ます)。\n" +
+      `聞き取った言葉: 「${spoken}」\n\n店の商品一覧:\n${Y_PRODUCT_NAMES.map((n) => `- ${n}`).join("\n")}\n\n` +
+      "一覧から、利用者が言った商品を1つ選んでください。味・種類・容量が言葉と食い違う商品は選ばないでください。" +
+      "1つに決められないときや、一覧にないときは null にしてください。\n" +
+      "yomi は、選んだ商品を利用者に確かめるときに読み上げる日本語の呼び方です(例: 「アヲハタ55 いちご 400グラム」)。\n" +
+      'JSON だけで答えてください: {"name": "一覧の名前そのまま" または null, "yomi": "日本語の呼び方"}';
+    try {
+      const t0 = Date.now();
+      const res = await fetch(OPENAI_VISION_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: "gpt-5.6-terra",
+          reasoning_effort: "none",
+          response_format: { type: "json_object" },
+          messages: [{ role: "user", content: prompt }],
+          max_completion_tokens: 300,
+        }),
+      });
+      const body = await res.json();
+      const j = JSON.parse(body?.choices?.[0]?.message?.content || "{}");
+      const p = j?.name ? findByExactName(String(j.name)) : null;
+      addLog("y", `商品名の照合: 「${spoken}」 → ${p ? `${p.name}(${j.yomi})` : "決められない"} ${Date.now() - t0}ms`);
+      return p ? { p, yomi: String(j.yomi || p.name) } : null;
+    } catch (e) {
+      addLog("error", `商品名の照合: ${e?.message}`);
+      return null;
+    }
+  };
+
+  // 商品を聞いて決める(中間審査と同じく、アプリが聞いて、確かめてから案内を始める)。3回まで聞き直す
+  const ySelectByVoice = async () => {
+    for (let i = 0; i < 3; i++) {
+      if (!sessionRef.current || targetRef.current) return;
+      await ySpeak(i === 0 ? "お探しの商品はありますか？" : "すみません、もう一度、商品名を言ってください");
+      const spoken = await yListenIOS(Y_HINT_WORDS);
+      if (!sessionRef.current) return;
+      addLog("user", `(商品名・iPhone の聞き取り) ${spoken}`);
+      pushLine(`あなた: ${spoken}`);
+      if (!spoken) continue;
+      const r = await yResolveSpoken(spoken);
+      if (!sessionRef.current) return;
+      if (!r) continue;
+      await ySpeak(`${r.yomi}ですね。合っていれば、はいと言ってください`);
+      const ans = await yListenIOS(["はい", "いいえ"]);
+      if (!sessionRef.current) return;
+      addLog("user", `(商品の確認・iPhone の聞き取り) ${ans}`);
+      pushLine(`あなた: ${ans}`);
+      if (READY_WORDS.some((w) => ans.includes(w)) && !ans.includes("いいえ")) {
+        onSelectProduct({ name: r.p.name }, "voice");
+        return;
+      }
+    }
+    if (sessionRef.current && !targetRef.current) {
+      addLog("y", "商品を決められなかった(3回)");
+      ySpeak("商品を決められませんでした。停止して、もう一度始めてください");
     }
   };
   // 旧(12/8 夜の最初の Y。中間審査の言い方だけを移していた。止まって・行き過ぎ・見失い・はい待ち・手元の案内・最終確認がなく、
@@ -414,7 +571,8 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     ySlantRef.current = { busy: false, last: Date.now(), prevSide: "", lastSaidAt: 0 };
     sessionRef.current?.setAutoRespond?.(false);
     // 旧(12/8 深夜 f5e9d69): addLog("y", "案内を始める(モード1)。到着まではアプリだけ");
-    addLog("y", `案内を始める(モード1)。到着まではアプリが案内。話しかけたら Live が答える=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回`);
+    // 旧(12/9 未明 819bfe8): addLog("y", `案内を始める(モード1)。到着まではアプリが案内。話しかけたら Live が答える=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回`);
+    addLog("y", `案内を始める(モード1)。到着まではアプリが案内。長押しで Live に質問=${!!sessionRef.current?.setAutoRespond}。斜めは${Y_SLANT_EVERY_MS / 1000}秒に1回`);
     yCaptureLoop();
     if (yTickRef.current) clearInterval(yTickRef.current);
     yTickRef.current = setInterval(yTick, 100);
@@ -641,7 +799,8 @@ JSON だけで答えてください:
     if (!sessionRef.current || !yQRef.current.active) return;
     sendEvent(yQuestionText(yLastSaidRef.current, n.t, withPhoto), "auto");
   };
-  const Y_Q_TIMEOUT_MS = 20000;
+  // const Y_Q_TIMEOUT_MS = 20000;  旧(12/9 未明 819bfe8)
+  const Y_Q_TIMEOUT_MS = 25000; // 12/9 研究室: 長押しは写真と「どうぞ」のぶん長くなるので少し延ばす
 
   // 1枚撮って送る(中間審査 gpt_worker)。返事は yReqRef.latest に置く。古い番号の返事は捨てる
   const ySend = async (spec) => {
@@ -731,11 +890,104 @@ JSON だけで答えてください:
   };
 
   // 中間審査 trigger_confirm_iphone: 質問を読み上げ、Live の聞き取り(利用者の言葉)で「はい」を待つ
-  const yAsk = (q) => {
+  // 旧(12/9 未明 819bfe8): Live の文字起こしで「はい」を聞いていた
+  // const yAsk = (q) => {
+  //   const rw = readyWaitRef.current;
+  //   if (rw) rw.answer = null;
+  //   yListenRef.current = !!sessionRef.current?.setAutoRespond; // ChatGPT だけ(返事を作らない設定にできる)
+  //   ySpeak(q);
+  // };
+  // 12/9 研究室 レオ「前のやり方がいい」: 言い終わってから iPhone の音声認識で聞く(中間審査と同じ)。聞けなければ answer は ""
+  const yAsk = async (q) => {
     const rw = readyWaitRef.current;
-    if (rw) rw.answer = null;
-    yListenRef.current = !!sessionRef.current?.setAutoRespond; // ChatGPT だけ(返事を作らない設定にできる)
-    ySpeak(q);
+    if (!rw) return;
+    rw.answer = null;
+    rw.listening = true;
+    await ySpeak(q);
+    const ans = await yListenIOS(["はい"]);
+    if (readyWaitRef.current !== rw) return;
+    addLog("user", `(はい待ち・iPhone の聞き取り) ${ans}`);
+    pushLine(`あなた: ${ans}`);
+    rw.listening = false;
+    rw.answer = ans;
+  };
+
+  // 12/9 研究室: Live のマイクを始める / 止める(Y は長押しの質問と到着のあとだけ)
+  const yMicOn = async () => {
+    if (micOnRef.current || !micStartRef.current) return true;
+    try {
+      await micStartRef.current();
+      addLog("y", "Live のマイクを始めた");
+      return true;
+    } catch (e) {
+      micOnRef.current = false;
+      addLog("error", `マイク: ${e?.message}`);
+      return false;
+    }
+  };
+  const yMicOff = async () => {
+    if (!micOnRef.current || !audioRef.current) return;
+    micOnRef.current = false;
+    try { await audioRef.current.stop(); } catch (_) {}
+    // App.js restoreSpeechAudioCategory と同じ: アプリの読み上げをイヤホン(メディア音量)に戻す
+    try { ExpoSpeechRecognitionModule.setCategoryIOS({ category: "playback", categoryOptions: [], mode: "default" }); } catch (_) {}
+    addLog("y", "Live のマイクを止めた(案内に戻る)");
+  };
+
+  // 12/9 研究室 レオ: 案内の途中の質問は、画面の長押しのときだけ(声で止めると雑音・独り言でも止まっていた)
+  // 長押し → 案内の声・振動・写真の問い合わせを止める → 振動で知らせ「どうぞ」→ 写真と知らせを会話に足し(返事はさせない)、
+  // マイクを開けて Live が答えるのを待つ → 答えが鳴り終わったら(何も言わなければ8秒で)案内に戻る(yTick)
+  const Y_Q_NO_SPEECH_MS = 8000;
+  const yLongPress = async () => {
+    const s = sessionRef.current;
+    const n = yNavRef.current;
+    if (!isThesis || stage !== "Y" || !s || !n || !yAppOnlyRef.current || readyWaitRef.current || yQRef.current.active) return;
+    if (!s.setAutoRespond) {
+      addLog("y", "長押し: Gemini では使えない(ChatGPT だけ)");
+      return;
+    }
+    yQRef.current = { active: true, t0: Date.now(), doneAt: 0, heardAt: 0 };
+    try { Speech.stop(); } catch (_) {}
+    ttsCountRef.current = 0;
+    ttsBusyRef.current = false;
+    ySetVib("STOP", null);
+    const rq = yReqRef.current;
+    rq.id += 1;
+    rq.busy = false;
+    rq.latest = null;
+    addLog("y", "長押し → 案内を止めて Live に質問");
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    let withPhoto = false;
+    const pick = await yPickFrame();
+    if (pick) {
+      let ctx = null;
+      let ref = null;
+      try {
+        ctx = ImageManipulator.manipulate(pick.uri);
+        if (pick.w > 800) ctx = ctx.resize({ width: 800 });
+        ref = await ctx.renderAsync();
+        const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.8, base64: true });
+        withPhoto = !!s.sendFrame(img.base64);
+        if (withPhoto) setFramesSent((k) => k + 1);
+        const tSec = ((Date.now() - startTimeRef.current) / 1000).toFixed(1);
+        try { new File(img.uri).move(new File(framesDirRef.current, `t${tSec.padStart(6, "0")}q.jpg`)); } catch (_) {
+          try { new File(img.uri).delete(); } catch (__) {}
+        }
+      } catch (e) {
+        addLog("error", `質問の写真: ${e?.message}`);
+      } finally {
+        try { new File(pick.uri).delete(); } catch (_) {}
+        try { ctx?.release(); } catch (_) {}
+        try { ref?.release(); } catch (_) {}
+      }
+    }
+    if (!sessionRef.current || !yQRef.current.active) return;
+    s.sendContext?.(yLongPressContext(yLastSaidRef.current, n.t, withPhoto));
+    await ySpeak("どうぞ");
+    if (!sessionRef.current || !yQRef.current.active) return;
+    s.setAutoRespond(true);
+    await yMicOn();
+    yQRef.current.listenAt = Date.now();
   };
 
   // iPhone 側の振動(中間審査 App.js の vibrate の受け方と同じ)
@@ -761,15 +1013,21 @@ JSON だけで答えてください:
     yRef.current = { phase: "live" };
     ySetVib("STOP", null);
     const t0 = Date.now();
-    const go = () => {
+    const go = async () => {
       if (!sessionRef.current) return;
       if (ttsCountRef.current > 0 && Date.now() - t0 < 5000) {
         setTimeout(go, 100);
         return;
       }
+      // 12/9 研究室 レオ「到着しました の前に Live が入ってきた」: 言い終わってから少し待って、マイクを始めてから Live に渡す
+      await new Promise((r) => setTimeout(r, 300));
+      if (!sessionRef.current) return;
       yAppOnlyRef.current = false;
       yListenRef.current = false;
+      await yMicOn();
+      if (!sessionRef.current) return;
       sessionRef.current.setAutoRespond?.(true);
+      addLog("y", `到着しました を言い終えた → Live に渡す(${Date.now() - t0}ms)`);
       sendEvent(yArrivedText(t), "auto");
     };
     go();
@@ -787,10 +1045,23 @@ JSON だけで答えてください:
     if (q.active) {
       const playEnd = audioRef.current?.playingUntil?.() || 0;
       const answered = q.doneAt && now > Math.max(q.doneAt, playEnd) + 500;
-      if (!answered && now - q.t0 <= Y_Q_TIMEOUT_MS) return;
+      // 旧(12/9 未明 819bfe8): if (!answered && now - q.t0 <= Y_Q_TIMEOUT_MS) return;
+      // 12/9 研究室(長押し): 「どうぞ」のあと何も言わなければ8秒で戻る
+      const noSpeech = q.listenAt && !q.heardAt && now - q.listenAt > Y_Q_NO_SPEECH_MS;
+      if (!q.closing) {
+        if (!answered && !noSpeech && now - q.t0 <= Y_Q_TIMEOUT_MS) return;
+        // マイクを止め終わってから案内に戻る(止めている途中にアプリが話すと、声が切れるおそれ)
+        q.closing = true;
+        q.why = answered ? `Live が答え終わった(${((now - q.t0) / 1000).toFixed(1)}秒)` : noSpeech ? "長押しのあと何も言わなかった" : "Live の答えが終わらない";
+        sessionRef.current?.setAutoRespond?.(false);
+        yMicOff().finally(() => { q.closed = true; });
+        return;
+      }
+      if (!q.closed) return;
       yQRef.current = { active: false };
       n.shiftTime(now - q.t0);
-      addLog("y", answered ? `Live が答え終わった(${((now - q.t0) / 1000).toFixed(1)}秒) → 案内に戻る` : "Live の答えが終わらない → 案内に戻る");
+      // 旧(12/9 未明 819bfe8): addLog("y", answered ? `Live が答え終わった(…秒) → 案内に戻る` : "Live の答えが終わらない → 案内に戻る");
+      addLog("y", `${q.why} → 案内に戻る`);
       snd.lastSpeak = null;
       snd.lastDir = null;
       snd.lastGap = null;
@@ -822,7 +1093,8 @@ JSON だけで答えてください:
       // Gemini は「はい」を聞くと返事をしてしまうので聞かない。中間審査の前の版と同じく5秒で始める
       const timedOut = now - rw.t0 > (yListenRef.current ? READY_ASK_TIMEOUT_MS : 5000);
       // 12/9 未明: Live 本体に聞き直しているあいだは待つ(長くても3秒)
-      if (rw.judging) {
+      // 12/9 研究室: iPhone の音声認識で聞いているあいだも待つ
+      if (rw.judging || rw.listening) {
         // 何もしない
       } else if (ans !== null || timedOut) {
         const yes = !!ans && READY_WORDS.some((w) => ans.includes(w));
@@ -888,6 +1160,10 @@ JSON だけで答えてください:
           // 旧(12/8 夜): n.checkFrom = now + CHECK_DELAY_MS;  3秒後からアプリが最終確認をしていた
           // 12/8 深夜 レオ: 「到着しました」が1回流れたらアプリの声は切って Live に切り替える(二重音声をなくす)
           addLog("y", "到着しました → Live に切り替える");
+          // 12/9 研究室: 順番待ちのアプリの声を捨ててから「到着しました」だけ言う(言い終わるのを yHandToLive が待つ)
+          try { Speech.stop(); } catch (_) {}
+          ttsCountRef.current = 0;
+          ttsBusyRef.current = false;
           ySpeak(act.speak);
           snd.lastSpeak = act.speak;
           yHandToLive(n.t);
@@ -1085,10 +1361,12 @@ JSON だけで答えてください:
             return;
           }
           // B: 案内の途中の話しかけ
-          if (yAppOnlyRef.current && yNavRef.current && !readyWaitRef.current && !yQRef.current.active) {
-            if (yIsQuestion(text)) yAskLive(text);
-            else addLog("user", `(案内中・聞き流す) ${text}`);
-          }
+          // 旧(12/9 未明 819bfe8): 声だけで止めていた(雑音・独り言でも止まった)。12/9 研究室 レオ: 長押しのときだけにする
+          // if (yAppOnlyRef.current && yNavRef.current && !readyWaitRef.current && !yQRef.current.active) {
+          //   if (yIsQuestion(text)) yAskLive(text);
+          //   else addLog("user", `(案内中・聞き流す) ${text}`);
+          // }
+          if (yQRef.current.active && !yQRef.current.heardAt) yQRef.current.heardAt = Date.now();
         },
         onToolCall: (name, args) => {
           addLog("tool", `${name} ${JSON.stringify(args)}`);
@@ -1118,7 +1396,9 @@ JSON だけで答えてください:
     );
     sessionRef.current = session;
 
-    try {
+    const startMic = async () => {
+      if (micOnRef.current) return;
+      micOnRef.current = true;
       await audio.start(
         // Y: アプリが読み上げているあいだはマイクの音を送らない(読み上げを利用者の声と取り違えないため)
         // 12/8 深夜: Y は到着まで Live にマイクを送らない(「はい」を聞くときだけ)
@@ -1137,6 +1417,13 @@ JSON だけで答えてください:
         provider === "openai" ? OPENAI_SAMPLE_RATE : INPUT_SAMPLE_RATE,
         provider === "openai"
       );
+    };
+    micStartRef.current = startMic;
+    // 12/9 研究室: Y は最初はマイクを動かさない(商品名は iPhone の音声認識で聞く)。長押し・到着のときに yMicOn で始める
+    const isYRun = isThesis && stage === "Y";
+    micOnRef.current = false;
+    try {
+      if (!isYRun) await startMic();
     } catch (e) {
       setStatus(`音声の準備に失敗: ${e?.message}`);
       addLog("error", e?.message);
@@ -1159,7 +1446,14 @@ JSON だけで答えてください:
         if (Date.now() - askAt < 20000) askTimerRef.current = setTimeout(tryAsk, 1000);
         else addLog("error", "最初の問いかけを送れなかった");
       };
-      askTimerRef.current = setTimeout(tryAsk, ASK_TARGET_AFTER_MS);
+      // 旧(12/9 未明 819bfe8): Y も Live に「お探しの商品はありますか？」と聞かせていた
+      if (isYRun) {
+        askTimerRef.current = setTimeout(() => {
+          askTimerRef.current = null;
+          sessionRef.current?.setAutoRespond?.(false);
+          ySelectByVoice();
+        }, ASK_TARGET_AFTER_MS);
+      } else askTimerRef.current = setTimeout(tryAsk, ASK_TARGET_AFTER_MS);
     }
     clockRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000)), 1000);
     setRunning(true);
@@ -1196,6 +1490,9 @@ JSON だけで答えてください:
       await audioRef.current.stop();
       audioRef.current = null;
     }
+    micOnRef.current = false;
+    micStartRef.current = null;
+    try { ExpoSpeechRecognitionModule.stop(); } catch (_) {}
     setRunning(false);
     if (onStopped) onStopped();
     // この回を PC に送る(届かなければ iPhone に残る。「未送信を送る」であとから送れる)
@@ -1225,7 +1522,9 @@ JSON だけで答えてください:
 
   const mmss = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
 
+  // 12/9 研究室: 画面のどこでも長押し(0.5秒)で Live に質問(Y の案内中だけ。ボタンの上は各ボタンが優先)
   return (
+    <Pressable style={{ flex: 1 }} onLongPress={yLongPress} delayLongPress={500}>
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
       <View style={styles.providerRow}>
         {Object.entries(PROVIDERS).map(([id, p]) => (
@@ -1387,6 +1686,7 @@ JSON だけで答えてください:
 
       <PcUploadBox ref={pcBoxRef} disabled={running} />
     </ScrollView>
+    </Pressable>
   );
 }
 
