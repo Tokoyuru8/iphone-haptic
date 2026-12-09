@@ -480,7 +480,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       const cands = !p && Array.isArray(j?.candidates) ? j.candidates.map(String).filter(Boolean).slice(0, 4) : [];
       addLog("y", `商品名の照合: 「${spoken}」 → ${p ? `${p.name}(${j.yomi})` : cands.length >= 2 ? `候補 ${cands.join(" / ")}` : "決められない"} ${Date.now() - t0}ms`);
       // 旧(12/9 442839b): return p ? { p, yomi: String(j.yomi || p.name) } : null;
-      return p ? { p, yomi: String(j.yomi || p.name) } : cands.length >= 2 ? { p: null, cands } : null;
+      // 12/9 研究室 レオ: 読み上げで「粉」が「こ」になった → ひらがなにする
+      const kana = (x) => x.replace(/粉/g, "こな");
+      return p ? { p, yomi: kana(String(j.yomi || p.name)) } : cands.length >= 2 ? { p: null, cands: cands.map(kana) } : null;
     } catch (e) {
       addLog("error", `商品名の照合: ${e?.message}`);
       return null;
