@@ -75,7 +75,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
   const [nearRows, setNearRows] = useState(3); // Y の既定と同じ
   const [arriveBox, setArriveBox] = useState(0.3); // Y の既定と同じ
   const [useVib, setUseVib] = useState(false);
-  const [useLook, setUseLook] = useState(true); // 見た目をネットで調べて照合する
+  const [useLook, setUseLook] = useState(false); // 見た目をネットで調べて照合する。料金がかかるので基本オフ(12/22 レオ)
   const [judgeModel, setJudgeModel] = useState(LOCATOR_MODELS[0].id);
   const [targetName, setTargetName] = useState("");
   const [html, setHtml] = useState("");
@@ -466,7 +466,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
             <Switch value={useVib} onValueChange={setUseVib} disabled={running} />
           </View>
           <View style={styles.row}>
-            <Text style={[styles.label, { flex: 1 }]}>見た目をネットで調べて、取った商品を確かめる</Text>
+            <Text style={[styles.label, { flex: 1 }]}>見た目をネットで調べて、取った商品を確かめる(1回 約1.5円＋文字の分。ふだんはオフ)</Text>
             <Switch value={useLook} onValueChange={setUseLook} disabled={running} />
           </View>
           {targetName ? <Text style={styles.info}>目的: {targetName}</Text> : null}
