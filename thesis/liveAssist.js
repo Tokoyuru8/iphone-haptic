@@ -208,7 +208,7 @@ export class LiveAssist {
     if (this.arriveBox && size !== null && size >= this.arriveBox) {
       this.arrived = true;
       this.near = true;
-      out.push({ type: "instructions", text: `${NOTE}到着しました。目的の商品が、カメラの${boxWhere(r.box)}に大きく映っています。手を伸ばして取るところを案内してください。` });
+      out.push({ type: "instructions", text: `${NOTE}到着しました。目的の商品が、カメラの${boxWhere(r.box)}に大きく映っています。スマホはそのまま持っていてもらい、空いている手を伸ばして取るところを案内してください。` });
       return out;
     }
     if (this.shelf === null) return out;
@@ -230,7 +230,7 @@ export class LiveAssist {
       }
     } else if (!this.nearRows || r.rows !== null) {
       this.near = true;
-      out.push({ type: "instructions", text: `${NOTE}目的の棚の前に、手が届く近さで着きました。止まってもらい、スマホを手に持って棚に向けてもらってから、商品の位置を案内してください。` });
+      out.push({ type: "instructions", text: `${NOTE}目的の棚の前に、手が届く近さで着きました。止まってもらい、スマホを手に持って棚に向けてもらってください。目的の商品が映るまではスマホを動かす向き、映ったら空いている手の動きを案内してください。` });
     }
     return out;
   }
