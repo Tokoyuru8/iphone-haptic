@@ -3,6 +3,7 @@
 //   - 映像＋音声のセッションは2分まで → contextWindowCompression(slidingWindow) で上限をなくす
 //   - 接続そのものは約10分で切れる → sessionResumption の handle(2時間有効)を覚えておき、
 //     goAway(切れる予告)が来たら、その handle でつなぎ直して会話を続ける
+import { utf8ToString } from "./utf8";
 import {
   LIVE_MODEL,
   LIVE_WS_URL,
@@ -109,7 +110,8 @@ export class LiveSession {
     try {
       if (typeof raw !== "string") {
         if (raw && typeof raw.text === "function") text = await raw.text();
-        else if (raw instanceof ArrayBuffer) text = String.fromCharCode(...new Uint8Array(raw));
+        // 旧(〜12/22): String.fromCharCode(...new Uint8Array(raw)) → 日本語が文字化けし、select_product の商品名も壊れる
+        else if (raw instanceof ArrayBuffer) text = utf8ToString(new Uint8Array(raw));
       }
       const msg = JSON.parse(text);
       this.dispatch(msg);
