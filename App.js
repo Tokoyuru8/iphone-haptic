@@ -8,6 +8,7 @@ import * as Speech from "expo-speech";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 // Gemini Live 単体の比較条件(2026-12-08): iPhone のカメラ映像と声を Gemini Live に送る画面
 import GeminiLiveScreen from "./gemini/GeminiLiveScreen";
+import GptLiveScreen from "./gemini/GptLiveScreen";
 import AutoBenchScreen from "./bench/AutoBenchScreen";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -772,6 +773,10 @@ export default function App() {
         <Pressable style={[styles.screenBtn, screen === "thesis" && styles.modeBtnActive]} onPress={() => setScreen("thesis")}>
           <Text style={[styles.modeBtnText, screen === "thesis" && styles.modeBtnTextActive]}>修論本審査版</Text>
         </Pressable>
+        {/* 2026-12-22: OpenAI の新しい Live(gpt-live-1.2)。条件は修論本審査版の X と同じ */}
+        <Pressable style={[styles.screenBtn, screen === "gptlive" && styles.modeBtnActive]} onPress={() => setScreen("gptlive")}>
+          <Text style={[styles.modeBtnText, screen === "gptlive" && styles.modeBtnTextActive]}>GPT-Live</Text>
+        </Pressable>
         <Pressable style={[styles.screenBtn, screen === "bench" && styles.modeBtnActive]} onPress={() => setScreen("bench")}>
           <Text style={[styles.modeBtnText, screen === "bench" && styles.modeBtnTextActive]}>自動で測る</Text>
         </Pressable>
@@ -780,6 +785,10 @@ export default function App() {
       {screen === "bench" ? (
         <View style={styles.liveWrap}>
           <AutoBenchScreen />
+        </View>
+      ) : screen === "gptlive" ? (
+        <View style={styles.liveWrap}>
+          <GptLiveScreen onStopped={restoreSpeechAudioCategory} />
         </View>
       ) : screen === "live" || screen === "thesis" ? (
         <View style={styles.liveWrap}>

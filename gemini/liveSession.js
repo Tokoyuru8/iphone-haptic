@@ -51,10 +51,16 @@ export class LiveSession {
     // 旧: useInstruction のときだけ SYSTEM_INSTRUCTION を送っていた。視覚障がいの前提は常に送る(12/8)
     const text = this.opt.instructionText || buildInstruction(this.opt.useInstruction);
     setup.systemInstruction = { parts: [{ text }] };
-    const decls = [
+    // 12/22 レオ「足して」: 考える深さ。空なら送らない(今までどおりの速さ優先)
+    // 公式 https://aistudio.google.com/docs/live-api/thinking : LOW / MEDIUM / HIGH。考えるあいだにつなぎの言葉を話すことがある
+    const thinking = this.opt.thinkingLevel;
+    if (thinking) setup.generationConfig.thinkingConfig = { thinkingLevel: thinking };
+    let decls = [
       ...(this.opt.useVibrateTool ? VIBRATE_TOOL.functionDeclarations : []),
       ...(this.opt.extraTools || []),
     ];
+    // 考える設定のときは、関数に NON_BLOCKING が必須(公式。付けないとエラー)
+    if (thinking) decls = decls.map((d) => ({ ...d, behavior: "NON_BLOCKING" }));
     if (decls.length) setup.tools = [{ functionDeclarations: decls }];
     if (this.opt.proactiveVideo) {
       // 映像が変わって手助けが要るときに、話しかけられなくても話す(既定はオフ。1枚ごとに生成が走りうるので料金が増える)
@@ -162,6 +168,8 @@ export class LiveSession {
       }
       if (sc.outputTranscription?.text) this.h.onTranscript("model", sc.outputTranscription.text);
       if (sc.inputTranscription?.text) this.h.onTranscript("user", sc.inputTranscription.text);
+      // 考える設定のとき: IN_PROGRESS は「まだ考えていて続きを話す」、IDLE で本当に終わり
+      if (sc.interactionStatus && this.opt.thinkingLevel) this.log(`考える状態 ${sc.interactionStatus}`);
       if (sc.turnComplete) this.h.onTranscript("turnComplete", "");
     }
   }

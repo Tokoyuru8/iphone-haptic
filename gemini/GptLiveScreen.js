@@ -1,0 +1,337 @@
+// GPT-Live(gpt-live-1.2)の画面(2026-12-22 レオ「今あるのは消さないで、GPT の Live も」)
+// 条件は修論本審査版の X と同じ(商品 DB と指示文を渡すだけ。Live が自分で判断して案内する)。
+// 今までの Gemini / ChatGPT(Realtime) の画面とは別の部品にして、そちらには手を入れない。
+// 確かめた公式(2026-12-22):
+//   つなぎ方・映像: https://developers.openai.com/api/docs/guides/voice-webrtc.md?api=live
+//   指示・知らせ・文字起こし・終わり方: https://developers.openai.com/api/docs/guides/live-conversations.md
+//   裏方への依頼: https://developers.openai.com/api/docs/guides/live-delegation.md
+// 料金(公式のモデルのページ): 映像つきで 1分 $0.07
+import { useEffect, useRef, useState } from "react";
+import { StyleSheet, Text, View, TextInput, Pressable, ScrollView } from "react-native";
+import { WebView } from "react-native-webview";
+import { useCameraPermissions, useMicrophonePermissions } from "expo-camera";
+import { File, Directory } from "expo-file-system";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { loadApiKey, maskKey } from "./apiKeyStore";
+import { FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, OPENAI_VOICE } from "./liveConfig";
+import { gptLivePage } from "./gptLivePage";
+import { ASK_TARGET_TEXT, buildThesisInstruction } from "../thesis/thesisConfig";
+import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
+import PcUploadBox from "../upload/PcUploadBox";
+
+const GPT_LIVE_MODEL = "gpt-live-1.2";
+const SESSIONS_URL = "https://api.openai.com/v1/live/sessions";
+const KEEP_AWAKE_TAG = "gpt-live";
+// 止め忘れで料金がかかり続けないように、この時間で自動で止める
+const MAX_RUN_MS = 10 * 60 * 1000;
+// 文字起こしには「話し終わり」の知らせがない(公式)ので、これだけ間が空いたら1行にまとめる
+const LINE_GAP_MS = 1500;
+const MARKS = ["棚に着いた", "商品を取った", "打ち切り"];
+// 裏方のモデルは付けない(X と同じ「Live だけ」の条件にするため)
+const NO_BACKEND = "裏で調べる仕組みはありません。商品一覧と今の映像だけで、あなたがすぐに答えてください。「調べます」「お待ちください」とは言わないでください。";
+
+const page = gptLivePage({ frameWidth: FRAME_WIDTH, frameQuality: FRAME_JPEG_QUALITY, frameIntervalMs: FRAME_INTERVAL_MS });
+
+function stamp(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+export default function GptLiveScreen({ onStopped }) {
+  const [apiKey, setApiKey] = useState(null);
+  const [subjectId, setSubjectId] = useState("");
+  const [running, setRunning] = useState(false);
+  const [status, setStatus] = useState("停止");
+  const [lines, setLines] = useState([]);
+  const [elapsed, setElapsed] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const [micPerm, requestMicPerm] = useMicrophonePermissions();
+  const webRef = useRef(null);
+  const pcBoxRef = useRef(null);
+  const runRef = useRef(null); // { dir, frames, logFile, log, startAt, line, stopping, finished, eventNo }
+
+  useEffect(() => {
+    loadApiKey("openai").then(setApiKey);
+    return () => {
+      // 画面を移ったとき: Web 画面ごと消えて接続も切れる。ログだけ残す
+      const r = runRef.current;
+      if (r) {
+        flushLine(r);
+        addLog("stop", "画面を移った");
+        saveLog();
+        clearInterval(r.clock);
+        runRef.current = null;
+        deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+        onStopped?.();
+      }
+    };
+  }, []);
+
+  const addLog = (kind, text, at = Date.now()) => {
+    const r = runRef.current;
+    if (r) r.log.push(`${((at - r.startAt) / 1000).toFixed(1)}\t${kind}\t${String(text).replace(/[\t\n]/g, " ")}`);
+  };
+  const saveLog = () => {
+    const r = runRef.current;
+    if (!r) return;
+    try { r.logFile.write(["time_s\tkind\ttext", ...r.log].join("\n")); } catch (_) {}
+  };
+  const pushLine = (text) => setLines((prev) => [...prev.slice(-30), text]);
+
+  const toPage = (msg) => webRef.current?.injectJavaScript(`window.rx(${JSON.stringify(msg)});true;`);
+  const sendEvent = (type, content, delegationId = null) => {
+    const r = runRef.current;
+    if (!r) return;
+    r.eventNo += 1;
+    toPage({ type: "send", event: { type, event_id: `app_${r.eventNo}`, delegation_id: delegationId, content } });
+    addLog("event", `${type} ${content}`);
+  };
+
+  // 話し手ごとに文字をためて、間が空いたら1行にする(時刻は話し始め)
+  const flushLine = (r, who) => {
+    for (const w of who ? [who] : ["user", "model"]) {
+      const l = r.line[w];
+      if (!l) continue;
+      clearTimeout(l.timer);
+      delete r.line[w];
+      addLog(w, l.text, l.at);
+      pushLine(`${w === "user" ? "あなた" : "GPT-Live"}: ${l.text}`);
+    }
+    saveLog();
+  };
+  const addDelta = (who, text) => {
+    const r = runRef.current;
+    if (!r || !text) return;
+    const l = r.line[who] || (r.line[who] = { text: "", at: Date.now() });
+    l.text += text;
+    clearTimeout(l.timer);
+    l.timer = setTimeout(() => { if (runRef.current === r) flushLine(r, who); }, LINE_GAP_MS);
+  };
+
+  const start = async () => {
+    if (running || runRef.current) return;
+    if (!camPerm?.granted && !(await requestCamPerm()).granted) return setStatus("カメラの許可がない");
+    if (!micPerm?.granted && !(await requestMicPerm()).granted) return setStatus("マイクの許可がない");
+    const startAt = Date.now();
+    try {
+      const dir = createRunDir(`gptlive_${subjectId.trim() || "noid"}_${stamp(new Date())}`);
+      const frames = new Directory(dir, "frames");
+      frames.create();
+      const logFile = new File(dir, "log.tsv");
+      logFile.create({ overwrite: true });
+      runRef.current = { dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0 };
+    } catch (e) {
+      setStatus(`記録の準備に失敗: ${e?.message}`);
+      return;
+    }
+    const r = runRef.current;
+    setLines([]);
+    setElapsed(0);
+    setSeconds(0);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=X`);
+    r.clock = setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startAt) / 1000));
+      if (Date.now() - startAt > MAX_RUN_MS) stop("10分たったので自動で停止");
+    }, 1000);
+    activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+    setStatus("カメラとマイクを準備中...");
+    setRunning(true); // Web 画面が出て、自分で準備を始める
+  };
+
+  // ページが作った申し込みに、キーと条件を付けて OpenAI に送る(キーはページに渡さない)
+  const createSession = async (sdp) => {
+    const r = runRef.current;
+    setStatus("接続中...");
+    try {
+      const res = await fetch(SESSIONS_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session: {
+            model: GPT_LIVE_MODEL,
+            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}`,
+            audio: { output: { voice: OPENAI_VOICE } },
+          },
+          transport: { type: "webrtc", sdp },
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (runRef.current !== r || r.stopping) return;
+      if (!res.ok || !body?.transport?.sdp) {
+        const why = `${res.status} ${body?.error?.code || ""} ${body?.error?.message || ""}`;
+        addLog("error", `接続できない: ${why}`);
+        stop(`接続できない: ${why}`);
+        return;
+      }
+      addLog("log", "接続の返事が来た");
+      toPage({ type: "answer", sdp: body.transport.sdp });
+    } catch (e) {
+      addLog("error", `接続できない: ${e?.message}`);
+      if (runRef.current === r) stop(`接続できない: ${e?.message}`);
+    }
+  };
+
+  const onEvent = (ev) => {
+    switch (ev.type) {
+      case "session.started":
+        setStatus("接続済み");
+        addLog("log", "接続完了");
+        sendEvent("session.instructions.append", ASK_TARGET_TEXT);
+        break;
+      case "session.input_transcript.delta":
+        addDelta("user", ev.delta);
+        break;
+      case "session.output_transcript.delta":
+        addDelta("model", ev.delta);
+        break;
+      case "session.delegation.created":
+        // 裏方に頼もうとした: 待たせないで自分で答えさせる
+        addLog("delegation", JSON.stringify(ev.delegation || {}));
+        sendEvent("session.thinking.append", NO_BACKEND, ev.delegation?.id ?? null);
+        break;
+      case "session.usage.updated":
+        setSeconds(ev.usage?.seconds || 0);
+        break;
+      case "session.closed":
+        addLog("log", `終わり ${ev.reason} 使った秒数 ${ev.usage?.seconds}`);
+        break;
+      case "error":
+        addLog("error", `API: ${ev.error?.code || ""} ${ev.error?.message || ""}`);
+        pushLine(`エラー: ${ev.error?.message || ev.error?.code}`);
+        break;
+      default:
+        break;
+    }
+  };
+
+  const onMessage = (e) => {
+    const r = runRef.current;
+    if (!r) return;
+    let m;
+    try { m = JSON.parse(e.nativeEvent.data); } catch (_) { return; }
+    if (m.type === "offer") createSession(m.sdp);
+    else if (m.type === "event") onEvent(m.event);
+    else if (m.type === "log") addLog("log", m.text);
+    else if (m.type === "error") {
+      addLog("error", m.text);
+      pushLine(`エラー: ${m.text}`);
+    } else if (m.type === "frame") {
+      const t = ((Date.now() - r.startAt) / 1000).toFixed(1).padStart(6, "0");
+      try { new File(r.frames, `t${t}.jpg`).write(m.b64, { encoding: "base64" }); } catch (_) {}
+    } else if (m.type === "closed") finish(r.stopping || m.reason);
+  };
+
+  const stop = (reason) => {
+    const r = runRef.current;
+    if (!r || r.stopping) return;
+    r.stopping = reason;
+    setStatus("停止しています...");
+    toPage({ type: "stop" });
+    // ページから返事がなくても必ず止める
+    setTimeout(() => { if (runRef.current === r) finish(reason); }, 6000);
+  };
+
+  const finish = async (reason) => {
+    const r = runRef.current;
+    if (!r || r.finished) return;
+    r.finished = true;
+    clearInterval(r.clock);
+    flushLine(r);
+    addLog("stop", reason);
+    saveLog();
+    runRef.current = null;
+    setRunning(false); // Web 画面を消す = カメラとマイクも確実に止まる
+    deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+    onStopped?.();
+    const why = reason === "停止ボタン" ? "停止" : `停止(${reason})`;
+    setStatus(`${why}。PC に送っています...`);
+    const up = await uploadRun(r.dir, await loadPcSettings());
+    setStatus(up.ok ? `${why}。PC に送った` : `${why}。PC に送れなかった(${up.error})。iPhone に残してある`);
+    pcBoxRef.current?.refresh();
+  };
+
+  const mark = (label) => {
+    addLog("mark", label);
+    pushLine(`[${((Date.now() - runRef.current.startAt) / 1000).toFixed(1)}秒] ${label}`);
+    saveLog();
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <Text style={styles.model}>{GPT_LIVE_MODEL}(条件は X と同じ: DB を渡すだけ)　映像つきで1分 約$0.07</Text>
+      <View style={styles.cameraBox}>
+        {running && (
+          <WebView
+            ref={webRef}
+            style={styles.camera}
+            originWhitelist={["*"]}
+            // https の住所にしないと、Web 画面でカメラとマイクが使えない
+            source={{ html: page, baseUrl: "https://localhost/" }}
+            onMessage={onMessage}
+            onError={(e) => stop(`Web 画面のエラー: ${e.nativeEvent.description}`)}
+            onContentProcessDidTerminate={() => finish("Web 画面が落ちた")}
+            allowsInlineMediaPlayback
+            mediaPlaybackRequiresUserAction={false}
+            mediaCapturePermissionGrantType="grant"
+            scrollEnabled={false}
+          />
+        )}
+      </View>
+      <Text style={styles.status}>{status}</Text>
+      <Text style={styles.info}>
+        {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}　料金の対象 {Math.round(seconds)}秒
+      </Text>
+      <View style={styles.row}>
+        <Text style={styles.label}>被験者 ID</Text>
+        <TextInput style={styles.input} value={subjectId} onChangeText={setSubjectId} placeholder="例: P01"
+          placeholderTextColor="#777" autoCapitalize="characters" autoCorrect={false} editable={!running} />
+      </View>
+      <Pressable
+        style={[styles.bigBtn, running ? styles.stopBtn : styles.startBtn, !apiKey && styles.disabled]}
+        onPress={running ? () => stop("停止ボタン") : start}
+        disabled={!apiKey}
+      >
+        <Text style={styles.bigBtnText}>{running ? "停止" : "開始"}</Text>
+      </Pressable>
+      {running && (
+        <View style={styles.markRow}>
+          {MARKS.map((m) => (
+            <Pressable key={m} style={styles.markBtn} onPress={() => mark(m)}>
+              <Text style={styles.markText}>{m}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      <View style={styles.transcript}>
+        {lines.map((l, i) => <Text key={i} style={styles.line}>{l}</Text>)}
+      </View>
+      <Text style={styles.info}>
+        API キー: {maskKey(apiKey)}{apiKey ? "(ChatGPT と同じもの)" : "。「修論本審査版」の ChatGPT で保存すると使える"}
+      </Text>
+      <PcUploadBox ref={pcBoxRef} disabled={running} />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: { alignItems: "stretch", paddingVertical: 10, width: "100%" },
+  model: { color: "#888", fontSize: 12, textAlign: "center", marginVertical: 4 },
+  cameraBox: { height: 220, borderRadius: 8, overflow: "hidden", backgroundColor: "#000", marginBottom: 8 },
+  camera: { flex: 1, backgroundColor: "#000" },
+  status: { color: "#4ecca3", fontSize: 18, textAlign: "center" },
+  info: { color: "#aaa", fontSize: 12, textAlign: "center", marginVertical: 4 },
+  row: { flexDirection: "row", alignItems: "center", marginVertical: 4 },
+  label: { color: "#ddd", fontSize: 14 },
+  input: { flex: 1, marginLeft: 12, backgroundColor: "#16213e", color: "#fff", borderRadius: 6, padding: 10 },
+  bigBtn: { paddingVertical: 18, borderRadius: 10, alignItems: "center", marginVertical: 8 },
+  startBtn: { backgroundColor: "#4ecca3" },
+  stopBtn: { backgroundColor: "#e94560" },
+  disabled: { opacity: 0.4 },
+  bigBtnText: { color: "#fff", fontSize: 22, fontWeight: "bold" },
+  markRow: { flexDirection: "row", gap: 6, marginBottom: 8 },
+  markBtn: { flex: 1, backgroundColor: "#0f3460", paddingVertical: 14, borderRadius: 8, alignItems: "center" },
+  markText: { color: "#fff", fontSize: 14, fontWeight: "bold" },
+  transcript: { backgroundColor: "#16213e", borderRadius: 8, padding: 8, minHeight: 80, marginBottom: 8 },
+  line: { color: "#eee", fontSize: 14, marginBottom: 2 },
+});
