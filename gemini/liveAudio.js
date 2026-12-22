@@ -2,7 +2,8 @@
 // マイク → 16bit PCM にして送る。返ってきた 24kHz の 16bit PCM を途切れずに再生する。
 // 使うライブラリ: react-native-audio-api (Web Audio API と同じ形)
 import { AudioContext, AudioRecorder, AudioManager } from "react-native-audio-api";
-import { INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE, PLAYBACK_GAIN } from "./liveConfig";
+import { INPUT_SAMPLE_RATE, OUTPUT_SAMPLE_RATE } from "./liveConfig";
+import { VoiceLevel } from "./voiceLevel";
 
 // --- base64 <-> バイト列(Hermes の atob/btoa に頼らず自前で持つ) ---
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -124,6 +125,7 @@ export class LiveAudio {
     this.queue = null;
     this.gain = null;
     this.recorder = null;
+    this.level = new VoiceLevel();
     // 12/9 未明 レオ(案A): 本体スピーカーから鳴っているときは、Live の声が鳴り終わるまでマイクを送らない
     // (エコー消しのない普通の再生モードなので、スピーカーだと Live が自分の声に返事をし続けた。イヤホンなら今までどおり)
     this.onSpeaker = true; // 分かるまではスピーカーとみなす(止める側に倒す)
@@ -170,7 +172,9 @@ export class LiveAudio {
     this.ctx = new AudioContext();
     // 音量を上げる(1.0 がそのまま)。キュー → gain → スピーカー/イヤホン
     this.gain = this.ctx.createGain();
-    this.gain.gain.value = PLAYBACK_GAIN;
+    // 旧(〜12/22): this.gain.gain.value = PLAYBACK_GAIN;  いつも2倍。途中で声が小さくなるとそのまま小さかった
+    // 声の大きさは voiceLevel.js でそろえてから渡すので、ここではそのまま
+    this.gain.gain.value = 1.0;
     this.gain.connect(this.ctx.destination);
     this.startQueue();
 
@@ -211,6 +215,7 @@ export class LiveAudio {
     if (!this.ctx || !this.queue) return;
     const raw = pcm16ToFloat(base64ToBytes(base64));
     if (raw.length === 0) return;
+    this.level.process(raw, OUTPUT_SAMPLE_RATE);
     const ctxRate = Math.round(this.ctx.sampleRate || OUTPUT_SAMPLE_RATE);
     const samples = resample(raw, OUTPUT_SAMPLE_RATE, ctxRate);
     const buffer = this.ctx.createBuffer(1, samples.length, ctxRate);
@@ -219,6 +224,12 @@ export class LiveAudio {
     // いつ鳴り終わるかの見込み(Y: Live が話し終わってからアプリの案内に戻すため。12/8 深夜)
     const now = Date.now();
     this.playEnd = Math.max(now, this.playEnd || 0) + (samples.length / ctxRate) * 1000;
+  }
+
+  // 1回の返事の声の大きさ(ログ用)。届いた声が小さいのか、iPhone 側で小さくなるのかを見分ける
+  voiceStatsText() {
+    const s = this.level.takeStats();
+    return s ? `届いた声 ${s.inDb.toFixed(1)}dB → そろえた後 ${s.outDb.toFixed(1)}dB 出力先 ${this.outputs || "(不明)"}` : "";
   }
 
   // Live の声が鳴り終わる見込みの時刻(ミリ秒)。鳴っていなければ過去の時刻か 0

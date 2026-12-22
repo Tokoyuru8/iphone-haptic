@@ -20,7 +20,7 @@ import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
 import PcUploadBox from "../upload/PcUploadBox";
 import {
   FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, LIVE_MODEL,
-  INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE, OPENAI_NOISE_REDUCTION, PLAYBACK_GAIN,
+  INPUT_SAMPLE_RATE, OPENAI_MODEL, OPENAI_SAMPLE_RATE, OPENAI_NOISE_REDUCTION,
 } from "./liveConfig";
 // 修論本審査版(variant="thesis")で使う
 import {
@@ -1406,7 +1406,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       setLogFileName("(保存できない)");
     }
     const P = PROVIDERS[provider];
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} echoCancel=${echoCancel} gain=${PLAYBACK_GAIN}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} echoCancel=${echoCancel} gain=auto${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
 
     // 旧(〜12/9): const audio = new LiveAudio();
     const audio = new LiveAudio({ echoCancel });
@@ -1442,6 +1442,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
               pushLine(`${P.label}: ${geminiLineRef.current}`);
               addLog("model", geminiLineRef.current);
             }
+            // 12/22: 声の大きさと出力先を1回ごとに残す(途中から小さくなる原因を見分ける)
+            const vs = audio.voiceStatsText();
+            if (vs) addLog("voice", vs);
+            audio.refreshRoute();
             geminiLineRef.current = "";
             userLineRef.current = "";
             // B: Live の答えが終わった(声はこのあともしばらく鳴るので、yTick が鳴り終わりを待つ)
