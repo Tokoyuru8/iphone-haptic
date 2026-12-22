@@ -93,6 +93,7 @@ const NOTE = "[システム] アプリの位置推定: ";
 const VIB_MS = { far: 1500, mid: 700, near: 300 };
 const NEAR_REPEAT_MS = 6000;
 const SLANT_REPEAT_MS = 15000;
+const PICK_REPEAT_MS = 6000;
 
 // 1試行ぶんの判断。each は [{ type: "instructions" | "thinking", text }] を返す
 export class LiveAssist {
@@ -111,6 +112,25 @@ export class LiveAssist {
     this.farSaidAt = 0;
     this.near = false;
     this.arrived = false;
+    this.pick = { last: "", saidAt: 0, done: false };
+  }
+
+  // 取った商品の照合(thesis/productLook.js の checkPick の結果)。2回続けて同じ答えなら知らせる
+  onPick(r, now) {
+    const p = this.pick;
+    if (!this.target || p.done) return [];
+    const cur = r.holding ? r.match : "";
+    const again = cur && cur === p.last;
+    p.last = cur;
+    if (!again || now - p.saidAt < PICK_REPEAT_MS) return [];
+    p.saidAt = now;
+    const read = r.text ? `読めた文字は「${r.text}」です。` : "";
+    if (cur === "yes") {
+      p.done = true;
+      return [{ type: "instructions", text: `${NOTE}手に取った商品は、目的の商品で合っています。${read}合っていることを短く伝えてください。` }];
+    }
+    if (cur === "no") return [{ type: "instructions", text: `${NOTE}手に取った商品は、目的の商品とちがいます。${read}ちがうことを伝えて、棚に戻してもらい、目的の商品の方へ案内してください。` }];
+    return [{ type: "instructions", text: `${NOTE}手に取った商品が目的の商品か、まだ決められません。文字の書いてある面をカメラに向けてもらってください。` }];
   }
 
   onFrame(r, now) {

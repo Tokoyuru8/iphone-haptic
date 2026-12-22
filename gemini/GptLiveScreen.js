@@ -17,6 +17,7 @@ import { FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, OPENAI_VOICE } from
 import { gptLivePage } from "./gptLivePage";
 import { ASK_TARGET_TEXT, buildThesisInstruction } from "../thesis/thesisConfig";
 import { LiveAssist, resolveTarget, judgeFrame } from "../thesis/liveAssist";
+import { lookUp, checkPick } from "../thesis/productLook";
 import { PositionTracker } from "../thesis/positionTracker";
 import { START, SHELF_W } from "../thesis/positionFilter";
 import { LOCATOR_MODELS } from "../thesis/locator";
@@ -41,6 +42,9 @@ const ASSIST_RULES = `アプリからの知らせ:
 - 「[システム]」で始まる文は、利用者の言葉ではなく、アプリの位置推定からの知らせです。読み上げずに、内容に沿って自分の言葉で短く案内してください。
 - 棚の位置・近さ・到着・カートの斜めは、映像からの自分の判断より、知らせの方を優先してください。
 - ただし知らせは2秒ほど前の写真から決めています。今の映像ではっきり違うときは、映像に合わせてください。`;
+// 見た目の照合を使うときだけ足す決まり(12/22 14:55 に 150g を「400グラムです」と言い切ったため)
+const PICK_RULE = `
+- 手に取った商品が目的の商品かどうかは、アプリが確かめて知らせます。知らせが来るまで「合っています」「それです」と言い切らず、「確かめています」と伝えてください。`;
 const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
 const JUDGE_STALE_MS = 4000;
 const MOTION_MS = 200; // 映像の動きを測る間隔
@@ -71,6 +75,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
   const [nearRows, setNearRows] = useState(3); // Y の既定と同じ
   const [arriveBox, setArriveBox] = useState(0.3); // Y の既定と同じ
   const [useVib, setUseVib] = useState(false);
+  const [useLook, setUseLook] = useState(true); // 見た目をネットで調べて照合する
   const [judgeModel, setJudgeModel] = useState(LOCATOR_MODELS[0].id);
   const [targetName, setTargetName] = useState("");
   const [html, setHtml] = useState("");
@@ -158,12 +163,43 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
         r.assist.setTarget(t);
         setTargetName(`${t.name}(棚${t.shelf} 上から${t.row}段目)`);
         addLog("target", `${t.name} ${Date.now() - t0}ms`);
+        r.look = null;
+        if (r.useLook) look(r, t);
       }
     } catch (e) {
       if (runRef.current === r) addLog("error", `目的の商品: ${e?.message}`);
     } finally {
       r.finding = false;
       if (r.findAgain && runRef.current === r) { r.findAgain = false; findTarget(r); }
+    }
+  };
+
+  // 商品が決まったら、裏でネットを調べる。案内は待たせない
+  const look = async (r, target) => {
+    try {
+      const i = await lookUp(r.keys.openai, target);
+      if (runRef.current !== r || r.stopping || r.assist.target !== target) return;
+      r.look = i;
+      addLog("look", `${i.ms}ms 見た目=${i.look} 見分け方=${i.tell} 似た商品=${i.similar.join("|")} 写真=${i.images.join(" ")} 出典=${i.sources.join(" ")}`);
+      if (i.look || i.tell) tell([{ type: "thinking", text: `[システム] 目的の商品の見た目(ネットで調べたもの。古いことがある): ${i.look} ${i.tell}` }]);
+    } catch (e) {
+      if (runRef.current === r) addLog("error", `見た目を調べる: ${e?.message}`);
+    }
+  };
+
+  // 取った商品の照合
+  const pick = async (r, b64, at) => {
+    r.judging = true;
+    const target = r.assist.target;
+    try {
+      const p = await checkPick(r.keys.openai, target, r.look, b64);
+      if (runRef.current !== r || r.stopping || r.assist.target !== target) return;
+      addLog("pick", `t=${((at - r.startAt) / 1000).toFixed(1)} ${p.ms}ms holding=${p.holding} match=${p.match} text=${p.text} 調べた結果=${r.look ? "あり" : "まだ"} 写真=${p.usedImages}`);
+      if (Date.now() - at <= JUDGE_STALE_MS) tell(r.assist.onPick(p, Date.now()));
+    } catch (e) {
+      if (runRef.current === r) addLog("error", `照合: ${e?.message}`);
+    } finally {
+      r.judging = false;
     }
   };
 
@@ -183,6 +219,11 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
   // 写真を1枚ずつ調べる。前の答えが返るまでは次を送らない
   const judge = async (r, b64, at) => {
     if (!r.assist?.target || r.judging || r.stopping) return;
+    // 棚の前に着いたら、場所を見るのと、取った商品を見るのを交互にする
+    if (r.useLook && r.assist.near && !r.assist.pick.done) {
+      r.pickTurn = !r.pickTurn;
+      if (r.pickTurn) return pick(r, b64, at);
+    }
     r.judging = true;
     try {
       const target = r.assist.target;
@@ -236,7 +277,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       const logFile = new File(dir, "log.tsv");
       logFile.create({ overwrite: true });
       runRef.current = {
-        dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0, talk: [], ready: false, tracker: mode === "X" ? null : new PositionTracker(), mode, useVib, judgeModel,
+        dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0, talk: [], ready: false, tracker: mode === "X" ? null : new PositionTracker(), mode, useVib, useLook, judgeModel,
         keys: { openai: apiKey, gemini: await loadApiKey("gemini") },
         assist: mode === "ASSIST" ? new LiveAssist({ nearRows, arriveBox }) : null,
       };
@@ -254,7 +295,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       frameWidth: FRAME_WIDTH, frameQuality: FRAME_JPEG_QUALITY, frameIntervalMs: FRAME_INTERVAL_MS,
       slantWidth: SLANT_WIDTH, connect: mode !== "REC", flowMs: mode === "REC" ? FLOW_MS : 0, motionMs: mode === "X" ? 0 : MOTION_MS,
     }));
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} judge=${judgeModel}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} look=${useLook} judge=${judgeModel}` : ""}`);
     r.clock = setInterval(() => {
       setElapsed(Math.floor((Date.now() - startAt) / 1000));
       if (Date.now() - startAt > MAX_RUN_MS) stop("10分たったので自動で停止");
@@ -275,7 +316,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
         body: JSON.stringify({
           session: {
             model: GPT_LIVE_MODEL,
-            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}${r.assist ? `\n\n${ASSIST_RULES}` : ""}`,
+            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}${r.assist ? `\n\n${ASSIST_RULES}${r.useLook ? PICK_RULE : ""}` : ""}`,
             audio: { output: { voice: OPENAI_VOICE } },
           },
           transport: { type: "webrtc", sdp },
@@ -423,6 +464,10 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
           <View style={styles.row}>
             <Text style={[styles.label, { flex: 1 }]}>振動もつける(試し)</Text>
             <Switch value={useVib} onValueChange={setUseVib} disabled={running} />
+          </View>
+          <View style={styles.row}>
+            <Text style={[styles.label, { flex: 1 }]}>見た目をネットで調べて、取った商品を確かめる</Text>
+            <Switch value={useLook} onValueChange={setUseLook} disabled={running} />
           </View>
           {targetName ? <Text style={styles.info}>目的: {targetName}</Text> : null}
           {where ? <Text style={styles.info}>今の位置(試し): {where}</Text> : null}
