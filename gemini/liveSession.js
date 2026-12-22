@@ -64,7 +64,8 @@ export class LiveSession {
     if (decls.length) setup.tools = [{ functionDeclarations: decls }];
     if (this.opt.proactiveVideo) {
       // 映像が変わって手助けが要るときに、話しかけられなくても話す(既定はオフ。1枚ごとに生成が走りうるので料金が増える)
-      setup.proactivity = { proactiveVideo: true };
+      // 旧(〜12/22): { proactiveVideo: true }。公式の例は両方送る(proactiveAudio が前提。gemini-4-live では元から有効)
+      setup.proactivity = { proactiveAudio: true, proactiveVideo: true };
     }
     return { setup };
   }

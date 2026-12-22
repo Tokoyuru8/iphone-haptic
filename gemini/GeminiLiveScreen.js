@@ -137,6 +137,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const [useVibrate, setUseVibrate] = useState(false);
   const [useInstruction, setUseInstruction] = useState(true);
   const [proactiveVideo, setProactiveVideo] = useState(false);
+  // 12/22 研究室: X の Gemini だけは最初からオン(オフだと、目的の商品が映っても黙っていた。タブを移ると設定が戻るので、既定をオンにする)
+  const [proactiveX, setProactiveX] = useState(true);
+  const isGeminiX = isThesis && stage === "X" && provider === "gemini";
+  const proactiveOn = isGeminiX ? proactiveX : proactiveVideo;
   // 12/9 夜 レオ: マイクに iPhone のエコー消しをかける(試し。オフが今まで)
   const [echoCancel, setEchoCancel] = useState(false);
   // 12/22 レオ: スピーカーで声が途中から小さくなる。写真を撮る瞬間に iPhone がほかの音を下げている疑い
@@ -1412,7 +1416,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       setLogFileName("(保存できない)");
     }
     const P = PROVIDERS[provider];
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} echoCancel=${echoCancel} gain=auto photoWhileTalking=${photoWhileTalking}${provider === "gemini" ? ` thinking=${(isThesis && stage === "X" && thinkingLevel) || "off"}` : ""}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveOn} echoCancel=${echoCancel} gain=auto photoWhileTalking=${photoWhileTalking}${provider === "gemini" ? ` thinking=${(isThesis && stage === "X" && thinkingLevel) || "off"}` : ""}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
 
     // 旧(〜12/9): const audio = new LiveAudio();
     const audio = new LiveAudio({ echoCancel });
@@ -1511,12 +1515,12 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         ? {
             useInstruction: true,
             useVibrateTool: useVibrate,
-            proactiveVideo,
+            proactiveVideo: proactiveOn,
             thinkingLevel: provider === "gemini" && stage === "X" ? thinkingLevel : "",
             instructionText: buildThesisInstruction(stage),
             extraTools: USES_LOCATOR(stage) ? [provider === "openai" ? SELECT_TOOL_OPENAI : SELECT_TOOL_GEMINI] : [],
           }
-        : { useInstruction, useVibrateTool: useVibrate, proactiveVideo }
+        : { useInstruction, useVibrateTool: useVibrate, proactiveVideo: proactiveOn }
     );
     sessionRef.current = session;
 
@@ -1679,6 +1683,13 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         </View>
       )}
 
+      {isGeminiX && (
+        <View style={styles.row}>
+          <Text style={[styles.label, { flexShrink: 1, marginRight: 8 }]}>映像が変わったら自分から話す</Text>
+          <Switch value={proactiveX} onValueChange={setProactiveX} disabled={running} />
+        </View>
+      )}
+
       <View style={styles.cameraBox}>
         <CameraView ref={cameraRef} style={styles.camera} facing="back" animateShutter={false} active={running}
           onCameraReady={() => { cameraReadyRef.current = true; addLog("log", "カメラ準備完了"); }} />
@@ -1832,7 +1843,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
           </View>
         </>
       )}
-      {provider === "gemini" && (
+      {provider === "gemini" && !isGeminiX && (
         <View style={styles.row}>
           <Text style={styles.label}>映像が変わったら自分から話す</Text>
           <Switch value={proactiveVideo} onValueChange={setProactiveVideo} disabled={running} />
