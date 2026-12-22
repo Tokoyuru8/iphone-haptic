@@ -36,6 +36,7 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 - 上の切り替えの「修論本審査版」。画面は Gemini Live と同じ `gemini/GeminiLiveScreen.js` を `variant="thesis"` で使う（Gemini Live のタブは比較の条件なので中身を変えない）
 - Gemini / ChatGPT の切り替えと、X / Z の切り替えがある
   - X: Live に店の商品 DB（`thesis/data/products.json`、本番 DB の棚1〜7 の206件）と棚の並びを指示文で渡すだけ
+  - **12/22〜 X と Y の意味が変わった**: GPT-Live の画面（`gemini/GptLiveScreen.js`）の「Live に任せる(X)」と「アプリの判断も渡す(Y)」。Y はアプリの位置推定（`thesis/positionTracker.js`）が GPT-Live に知らせる提案の版。下の Y（決まった言葉でしゃべる）は旧 Y
   - （12/9 夜 レオ: 比べるのは X と Y だけ。Z は画面から外した。コードは残す）
   - Z: X ＋ `select_product` 関数で目的の商品を決めさせ、アプリが「[システム] …」の知らせを文字で送る（今どの棚の前か・目的の棚に着いた・商品が映った・カートが斜め・違う商品）。自動（`thesis/locator.js`、写真3枚に1枚を画像認識に回す）と、実験者のボタン（手動）の両方
   - 旧 Y（12/8 夜の最初の版）: 中間審査の案内（speech-rec navigation_fixing.py 346ec21 の決まった言い方＋振動）をスマホに移したもの（`thesis/yGuide.js`）。商品は Live が `select_product` で決め、そのあとアプリが読み上げと振動で案内し、目的の商品が映ったら Live に渡す。読み上げ中はマイクの音を Live に送らない
