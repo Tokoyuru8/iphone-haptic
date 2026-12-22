@@ -3,6 +3,7 @@
 import { askOpenAI, askGemini } from "../bench/visionClients";
 import { NEAR_QUESTION, OPENAI_VISION_URL } from "../bench/visionConfig";
 import { LOCATOR_MODELS } from "./locator";
+import { fixFrom } from "./positionTracker";
 import { targetX } from "./shelfMap";
 import { PRODUCTS, SHELF_LAYOUT, findByExactName, voteShelf } from "./storeDb";
 
@@ -109,6 +110,26 @@ const POS_KEEP_MS = 6000; // 位置が少しのあいだ不確かになっても
 // 12/22 夜 レオ「何mとかいらない、方向だけでいい」→ 長さは言わない
 // const lenText = (mm) => (mm < 950 ? `約${Math.max(10, Math.round(mm / 100) * 10)}センチ` : `約${Math.round(mm / 500) / 2}メートル`);
 
+// スマホを外したあと、目的の商品が映っていないときに、商品 DB の並びからスマホを動かす向きを出す(12/22 夜)
+// 12/22 20:03 の X が、映っていないのに「手をもう少し左へ」と言ったため。外した瞬間は映像の上下の動きで見つける
+// (1秒の合計が画面の幅の 0.15 倍。同じ日の3回で、手がカメラの前を通る写真と一致。カートに付けたままの8本ではほぼ出ない)
+const OFF_DY = 0.15;
+const PHONE_REPEAT_MS = 5000;
+const PHONE_X = 0.4; // 写真の真ん中から、写真の幅のこれだけ離れていたら左右を言う
+// 返り値 "左上" "右" など。決められなければ ""
+export function phoneDir(items, target) {
+  const shelfSide = SHELF_LAYOUT[target.shelf].side;
+  const seen = (items || []).map((i) => findByExactName(i.name)).filter((p) => p && p.shelf === target.shelf);
+  if (new Set(seen).size < 2) return ""; // 1個だけの答えでは決めない
+  const f = fixFrom(items, 500);
+  if (!f || f.side !== shelfSide) return "";
+  // A列は前へ進む向きが画面の左、B列は右
+  const dx = ((shelfSide === "A" ? -1 : 1) * (targetX(target) - f.x)) / (f.view ?? 500);
+  const rows = seen.map((p) => p.row);
+  const v = target.row < Math.min(...rows) ? "上" : target.row > Math.max(...rows) ? "下" : "";
+  return `${dx < -PHONE_X ? "左" : dx > PHONE_X ? "右" : ""}${v}`;
+}
+
 // 1試行ぶんの判断。each は [{ type: "instructions" | "thinking", text }] を返す
 export class LiveAssist {
   constructor({ nearRows, arriveBox, usePos = false }) {
@@ -128,6 +149,7 @@ export class LiveAssist {
     this.near = false;
     this.arrived = false;
     this.pick = { last: "", saidAt: 0, done: false };
+    this.phone = { off: 0, dys: [], found: false, miss: "", dir: "", saidAt: 0 };
     this.pos = { x: t ? targetX(t) : 0, rem: null, at: false, key: "", dir: "", saidAt: 0, okAt: 0, rough: false };
   }
 
@@ -192,6 +214,29 @@ export class LiveAssist {
     }
     if (cur === "no") return [{ type: "instructions", text: `${NOTE}手に取った商品は、目的の商品とちがいます。${read}ちがうことを伝えて、棚に戻してもらい、目的の商品の方へ案内してください。` }];
     return [{ type: "instructions", text: `${NOTE}手に取った商品が目的の商品か、まだ決められません。文字の書いてある面をカメラに向けてもらってください。` }];
+  }
+
+  // 映像の上下の動き(画面の幅に対する割合)。棚の前に着いたあと、スマホをホルダーから外した瞬間を見つける
+  onMotion(dy, now) {
+    const h = this.phone;
+    if (!this.near || h.off || !Number.isFinite(dy)) return;
+    h.dys = [...h.dys, { now, d: Math.abs(dy) }].filter((q) => now - q.now < 1000);
+    if (h.dys.reduce((a, q) => a + q.d, 0) >= OFF_DY) h.off = now;
+  }
+
+  // r.at は写真を撮った時刻。外したあとの写真だけを見る
+  onPhone(r, now) {
+    const h = this.phone;
+    if (!this.usePos || !this.target || !r.ok || !h.off || !(r.at >= h.off)) return [];
+    if (r.box) { h.found = true; h.miss = ""; h.dir = ""; return []; } // 映っている → 手の案内(Live)
+    const dir = phoneDir(r.items, this.target);
+    // 一度映ったあとは、手や体で隠れただけのことがあるので、2回続けて同じ向きのときだけ
+    const ok = dir && (!h.found || dir === h.miss);
+    h.miss = dir;
+    if (!ok || (dir === h.dir && now - h.saidAt < PHONE_REPEAT_MS)) return [];
+    h.dir = dir;
+    h.saidAt = now;
+    return [{ type: "instructions", text: `${NOTE}目的の商品は、まだカメラに映っていません。商品の並びからすると、映っている所より${dir}にあります。スマホを${dir.length > 1 ? `${dir[0]}と${dir[1]}` : dir}に動かしてもらうよう、短く伝えてください。` }];
   }
 
   onFrame(r, now) {

@@ -60,7 +60,8 @@ const PICK_RULE = `
 // 3行目: 12/22 20:03 の X は自分の目で止められたのに、Y は知らせを優先して2回とも棚4まで行きすぎたため
 const POS_RULE = `
 - 「目的の商品は、前の方です」などの知らせは、カートの動きを足して今の位置に直したものです。伝えるのは方向だけにして、「あと何メートル」「何センチ」のような長さは言わないでください。止まる知らせが来たら、ほかの話をやめて、すぐに「止まってください」と伝えてください。
-- 止まることだけは、あなたの目も使ってください。目的の商品か、そのすぐ近くの商品が映像にはっきり映ったら、知らせを待たずに、すぐ「止まってください」と伝えてください。知らせと映像のどちらか早い方で止めます。`;
+- 止まることだけは、あなたの目も使ってください。目的の商品か、そのすぐ近くの商品が映像にはっきり映ったら、知らせを待たずに、すぐ「止まってください」と伝えてください。知らせと映像のどちらか早い方で止めます。
+- 「目的の商品は、まだカメラに映っていません」という知らせは、スマホを動かす向きです。手の向きではないので、「スマホを左に動かしてください」のように必ず「スマホを」と言ってください。今の映像に目的の商品がもう映っていたら、この知らせは使わず、空いている手を案内してください。`;
 const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
 const JUDGE_STALE_MS = 4000;
 // 斜めを声で言うのは、はっきり斜めのときだけ(12/22 レオ「言いすぎてもめんどいから大体真っ直ぐならいい」)。0.35 は 12/9 にレオが「斜め」とした所で約17度。検知と画面の表示は 0.2(約10度)のまま
@@ -276,6 +277,8 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       }
       if (Date.now() - at > JUDGE_STALE_MS) { addLog("log", "古い判断なので使わない"); return; }
       tell(r.assist.onFrame(j, Date.now()));
+      const ph = r.assist.onPhone({ ...j, at }, Date.now());
+      if (ph.length) { addLog("phone", `t=${t} ${r.assist.phone.dir}`); tell(ph); } // X では記録だけ(silent)
       if (r.useVib) {
         const v = r.assist.vibration(j);
         if (v) addLog("vib", `${v.dir} ${v.ms}ms`);
@@ -436,6 +439,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
     } else if (m.type === "motion") {
       const s = (ms) => (ms - r.startAt) / 1000;
       m.list.forEach(([a, b, dx, , score, second]) => r.tracker?.addMotion(s(a), s(b), { dx, score, second }));
+      m.list.forEach(([, b, , dy]) => r.assist?.onMotion(dy, b)); // スマホを外した瞬間を見つける
       // 1つ = 始め,終わり,横,縦,合い具合,2番目,かかったミリ秒
       addLog("motion", m.list.map(([a, b, dx, dy, sc, se, ms]) => [s(a).toFixed(2), s(b).toFixed(2), dx.toFixed(4), dy.toFixed(4), sc.toFixed(2), se.toFixed(2), ms].join(",")).join(" "));
       if (m.list.length) showPos(r, s(m.list[m.list.length - 1][1]));
