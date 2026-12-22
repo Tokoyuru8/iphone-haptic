@@ -97,6 +97,8 @@ const SLANT_REPEAT_MS = 15000;
 const PICK_REPEAT_MS = 6000;
 // 位置推定を案内に使うときの線引き(12/22 夜 レオ「位置推定の結果を組み込んで」)。今日の8本で、ずれの平均は15cm
 const POS_SD_MAX = 300; // 不確かさ(mm)がこれより大きければ使わず、写真の棚だけで決める(前のやり方)
+const POS_SD_ROUGH = 1000; // ここまでは「近づいたらゆっくり」にだけ使う(12/22 18:14 に行きすぎたため)
+const ROUGH_MM = 1000;
 const AT_MM = 300; // 目的の商品の前とみなす
 const LEFT_MM = 500; // 着いたあと、これだけ離れたら言い直す
 const CLOSE_MM = 800; // 「あと少し」
@@ -124,7 +126,7 @@ export class LiveAssist {
     this.near = false;
     this.arrived = false;
     this.pick = { last: "", saidAt: 0, done: false };
-    this.pos = { x: t ? targetX(t) : 0, rem: null, at: false, key: "", dir: "", saidAt: 0, okAt: 0 };
+    this.pos = { x: t ? targetX(t) : 0, rem: null, at: false, key: "", dir: "", saidAt: 0, okAt: 0, rough: false };
   }
 
   // 位置推定の「今の位置」(positionTracker.at)。映像の動きが届くたびに呼ぶ。同じ列にいるとき、目的の商品の方向を知らせる
@@ -132,8 +134,16 @@ export class LiveAssist {
     const t = this.target;
     const s = this.pos;
     s.rem = null;
-    if (!this.usePos || !t || this.near || this.arrived || !p || p.sd > POS_SD_MAX || p.side !== SHELF_LAYOUT[t.shelf].side) return [];
+    if (!this.usePos || !t || this.near || this.arrived || !p || p.sd > POS_SD_ROUGH || p.side !== SHELF_LAYOUT[t.shelf].side) return [];
     const rem = s.x - p.x; // + なら、まだ前にある
+    if (p.sd > POS_SD_MAX) {
+      s.okAt = now;
+      if (s.at || s.rough || rem < 0 || rem > ROUGH_MM) return []; // 前にあるときだけ
+      s.rough = true;
+      s.saidAt = now;
+      return [{ type: "instructions", text: `${NOTE}目的の商品が近づいています。ゆっくり進むよう、短く伝えてください。` }];
+    }
+    s.rough = false;
     s.rem = rem;
     s.okAt = now;
     if (p.shelf !== null) this.shelf = p.shelf;
