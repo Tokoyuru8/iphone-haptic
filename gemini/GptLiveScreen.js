@@ -50,7 +50,7 @@ const PICK_RULE = `
 - 手に取った商品が目的の商品かどうかは、アプリが確かめて知らせます。知らせが来るまで「合っています」「それです」と言い切らず、「確かめています」と伝えてください。`;
 // 位置推定を案内に使うときだけ足す決まり
 const POS_RULE = `
-- 「目的の商品まで、前へ約○センチ」などの知らせは、カートの動きを足して今の位置に直したものです(ずれは平均15センチほど)。残りの長さは「あと1メートルくらい」のように大まかに伝えてください。止まる知らせが来たら、ほかの話をやめて、すぐに「止まってください」と伝えてください。`;
+- 「目的の商品は、前の方です」などの知らせは、カートの動きを足して今の位置に直したものです。伝えるのは方向だけにして、「あと何メートル」「何センチ」のような長さは言わないでください。止まる知らせが来たら、ほかの話をやめて、すぐに「止まってください」と伝えてください。`;
 const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
 const JUDGE_STALE_MS = 4000;
 const MOTION_MS = 200; // 映像の動きを測る間隔
@@ -492,7 +492,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
             <Switch value={useVib} onValueChange={setUseVib} disabled={running} />
           </View>
           <View style={styles.row}>
-            <Text style={[styles.label, { flex: 1 }]}>位置推定を案内に使う(目的の商品までの残り)</Text>
+            <Text style={[styles.label, { flex: 1 }]}>位置推定を案内に使う(進む向き・ゆっくり・止まる)</Text>
             <Switch value={usePos} onValueChange={setUsePos} disabled={running} />
           </View>
           <View style={styles.row}>

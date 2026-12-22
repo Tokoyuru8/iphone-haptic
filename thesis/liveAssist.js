@@ -102,7 +102,8 @@ const LEFT_MM = 500; // 着いたあと、これだけ離れたら言い直す
 const CLOSE_MM = 800; // 「あと少し」
 const POS_GAP_MS = 3000;
 const POS_KEEP_MS = 6000; // 位置が少しのあいだ不確かになっても、前のやり方の知らせを混ぜない(8本の試しで矛盾が出たため)
-const lenText = (mm) => (mm < 950 ? `約${Math.max(10, Math.round(mm / 100) * 10)}センチ` : `約${Math.round(mm / 500) / 2}メートル`);
+// 12/22 夜 レオ「何mとかいらない、方向だけでいい」→ 長さは言わない
+// const lenText = (mm) => (mm < 950 ? `約${Math.max(10, Math.round(mm / 100) * 10)}センチ` : `約${Math.round(mm / 500) / 2}メートル`);
 
 // 1試行ぶんの判断。each は [{ type: "instructions" | "thinking", text }] を返す
 export class LiveAssist {
@@ -126,7 +127,7 @@ export class LiveAssist {
     this.pos = { x: t ? targetX(t) : 0, rem: null, at: false, key: "", dir: "", saidAt: 0, okAt: 0 };
   }
 
-  // 位置推定の「今の位置」(positionTracker.at)。映像の動きが届くたびに呼ぶ。同じ列にいるとき、目的の商品までの残りを知らせる
+  // 位置推定の「今の位置」(positionTracker.at)。映像の動きが届くたびに呼ぶ。同じ列にいるとき、目的の商品の方向を知らせる
   onPosition(p, now) {
     const t = this.target;
     const s = this.pos;
@@ -154,8 +155,8 @@ export class LiveAssist {
     s.dir = dir;
     s.saidAt = now;
     const go = dir === "前" ? "前へ進んで" : "後ろに下がって";
-    if (d <= CLOSE_MM) return [{ type: "instructions", text: `${NOTE}${passed ? "目的の商品の前から離れました。" : ""}目的の商品まで、${dir}へあと${lenText(d)}です。ゆっくり${go}もらってください。` }];
-    return [{ type: turned ? "instructions" : "thinking", text: `${NOTE}目的の商品まで、${dir}へ${lenText(d)}です。${go}もらってください。` }];
+    if (d <= CLOSE_MM) return [{ type: "instructions", text: `${NOTE}${passed ? "目的の商品の前から離れました。" : ""}目的の商品は、すぐ${dir}です。ゆっくり${go}もらってください。` }];
+    return [{ type: turned ? "instructions" : "thinking", text: `${NOTE}目的の商品は、${dir}の方です。${go}もらってください。` }];
   }
 
   // 取った商品の照合(thesis/productLook.js の checkPick の結果)。2回続けて同じ答えなら知らせる
