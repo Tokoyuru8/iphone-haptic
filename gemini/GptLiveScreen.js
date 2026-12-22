@@ -43,6 +43,12 @@ const NO_BACKEND = "裏で調べる仕組みはありません。商品一覧と
 const MODES = { X: "Live に任せる(X)", ASSIST: "アプリの判断も渡す(Y)", REC: "記録だけ(無料)" };
 // X・Y 共通。12/22 20:03 に「黄色い箱です」と言われて伝わらなかったため
 const NO_COLOR = "利用者は目が見えません。「黄色い箱」のような色や見た目の説明は伝わらないので使わず、手を動かす向き(上・下・左・右・前)で案内してください。";
+// X だけ(12/22 レオ「X も斜めなら伝える。ただし計算の結果は使わない」): 斜めかどうかは Live の目で決める。言う基準は Y(約17度で1回)にそろえる
+// 直す向きは thesis/liveAssist.js の onSlant と同じ(A列でも B列でも、左が遠い → 右へ、右が遠い → 左へ)
+const X_SLANT_RULE = `カートの斜め:
+- カートを押しているあいだ(スマホがホルダーに付いているとき)、棚板の線の傾きを映像で見て、カートが棚に対してはっきり斜めなら、カートの前をどちらに向ければまっすぐになるかを短く伝えてください(例:「カートの前を少し右に向けてください」)。
+- 映像の中で、棚の左側が遠く見えたら前を右へ、右側が遠く見えたら前を左へ(右の棚でも左の棚でも同じ)。
+- だいたいまっすぐなら何も言わないでください。同じ斜めは1回だけ伝えてください。`;
 const ASSIST_RULES = `アプリからの知らせ:
 - 「[システム]」で始まる文は、利用者の言葉ではなく、アプリの位置推定からの知らせです。読み上げずに、内容に沿って自分の言葉で短く案内してください。
 - 棚の位置・近さ・到着・カートの斜めは、映像からの自分の判断より、知らせの方を優先してください。
@@ -350,7 +356,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
         body: JSON.stringify({
           session: {
             model: GPT_LIVE_MODEL,
-            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}\n${NO_COLOR}${r.assist && !r.silent ? `\n\n${ASSIST_RULES}${usePos ? POS_RULE : ""}${r.useLook ? PICK_RULE : ""}` : ""}`,
+            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}\n${NO_COLOR}${r.assist && !r.silent ? `\n\n${ASSIST_RULES}${usePos ? POS_RULE : ""}${r.useLook ? PICK_RULE : ""}` : `\n\n${X_SLANT_RULE}`}`,
             audio: { output: { voice: OPENAI_VOICE } },
           },
           transport: { type: "webrtc", sdp },
