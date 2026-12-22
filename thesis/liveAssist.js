@@ -98,7 +98,9 @@ const PICK_REPEAT_MS = 6000;
 // 位置推定を案内に使うときの線引き(12/22 夜 レオ「位置推定の結果を組み込んで」)。今日の8本で、ずれの平均は15cm
 const POS_SD_MAX = 300; // 不確かさ(mm)がこれより大きければ使わず、写真の棚だけで決める(前のやり方)
 const POS_SD_ROUGH = 1000; // ここまでは「近づいたらゆっくり」にだけ使う(12/22 18:14 に行きすぎたため)
-const ROUGH_MM = 1000;
+const ROUGH_MM = 1800; // 12/22 19:57 の2回目でも行きすぎた(歩く速さ約45cm/秒 × 知らせてから声が出て止まるまで3秒あまり)。前の値 1000
+const SAY_S = 1.2; // 知らせてから声が出るまで(秒)。その間に進む分だけ早く「止まって」を出す
+const LEAD_MAX = 600;
 const AT_MM = 300; // 目的の商品の前とみなす
 const LEFT_MM = 500; // 着いたあと、これだけ離れたら言い直す
 const CLOSE_MM = 800; // 「あと少し」
@@ -148,8 +150,13 @@ export class LiveAssist {
     s.okAt = now;
     if (p.shelf !== null) this.shelf = p.shelf;
     const d = Math.abs(rem);
-    if (s.at && d <= LEFT_MM) return [];
-    if (d <= AT_MM) {
+    // 歩く速さ(mm/秒、前が +)。直近1秒あまりの動きから
+    s.hist = [...(s.hist || []), { now, x: p.x }].filter((h) => now - h.now <= 1500);
+    const dt = (now - s.hist[0].now) / 1000;
+    const v = dt >= 0.6 ? (p.x - s.hist[0].x) / dt : 0;
+    const lead = rem > 0 ? Math.min(LEAD_MAX, Math.max(0, v) * SAY_S) : 0;
+    if (s.at && (d <= LEFT_MM || (rem > 0 && v > 50))) return [];
+    if (d <= AT_MM + lead) {
       s.at = true;
       s.key = "at";
       s.saidAt = now;
@@ -165,7 +172,7 @@ export class LiveAssist {
     s.dir = dir;
     s.saidAt = now;
     const go = dir === "前" ? "前へ進んで" : "後ろに下がって";
-    if (d <= CLOSE_MM) return [{ type: "instructions", text: `${NOTE}${passed ? "目的の商品の前から離れました。" : ""}目的の商品は、すぐ${dir}です。ゆっくり${go}もらってください。` }];
+    if (d <= CLOSE_MM) return [{ type: "instructions", text: `${NOTE}${passed && rem < 0 ? "目的の商品の前から離れました。" : ""}目的の商品は、すぐ${dir}です。ゆっくり${go}もらってください。` }];
     return [{ type: turned ? "instructions" : "thinking", text: `${NOTE}目的の商品は、${dir}の方です。${go}もらってください。` }];
   }
 
