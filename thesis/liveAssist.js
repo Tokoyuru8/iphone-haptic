@@ -35,13 +35,13 @@ function judgePrompt(target) {
   return `これはスーパーの棚を iPhone の背面カメラで撮った写真です。
 目的の商品:『${target.name}』
 
-1. products: 写真に映っている商品のうち、下の一覧にあるものを、一覧の名前そのまま(1文字も変えずに)全部。自信がないものは入れない。容量・味まで見分けられないものも入れない。
+1. products: 写真に映っている商品のうち、下の一覧にあるものを、写真の真ん中に近い順に8個まで。name は一覧の名前そのまま(1文字も変えない)。x はその商品の中心の横の位置(写真の左端が0、右端が1)。自信がないものは入れない。容量・味まで見分けられないものも入れない。
 2. target_found: 目的の商品が映っていれば true。
 3. target_box: 目的の商品の枠 [左, 上, 右, 下](写真の左上が0、右下が1)。映っていなければ null。
 4. ${NEAR_QUESTION}
 
 JSON だけで答えてください:
-{"products":["..."],"target_found":false,"target_box":null,"rows_visible":3,"items_across":5}
+{"products":[{"name":"...","x":0.42}],"target_found":false,"target_box":null,"rows_visible":3,"items_across":5}
 
 一覧:
 ${NAMES.join("\n")}`;
@@ -58,11 +58,15 @@ export async function judgeFrame(modelId, keys, target, b64) {
     : await askGemini(key, m.id, m.thinkingLevel, prompt, b64);
   if (!r.ok) return { ok: false, ms: r.ms, error: r.error };
   const j = r.json || {};
-  const products = Array.isArray(j.products) ? j.products.filter((x) => typeof x === "string") : [];
+  // 12/22 夕方: 位置推定のため、商品ごとに横の位置も答えさせる(名前だけで返ってきても読める)
+  const items = (Array.isArray(j.products) ? j.products : [])
+    .map((p) => (typeof p === "string" ? { name: p, x: null } : { name: p?.name, x: typeof p?.x === "number" ? p.x : null }))
+    .filter((p) => typeof p.name === "string");
+  const products = items.map((p) => p.name);
   const b = j.target_found === true && Array.isArray(j.target_box) && j.target_box.length === 4 ? j.target_box.map(Number) : null;
   const rows = Number(j.rows_visible);
   return {
-    ok: true, ms: r.ms, products,
+    ok: true, ms: r.ms, products, items,
     shelf: voteShelf(products)?.shelf ?? null,
     box: b && b.every(Number.isFinite) ? b : null,
     rows: Number.isFinite(rows) && rows > 0 ? rows : null,

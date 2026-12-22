@@ -2,15 +2,19 @@
 // カメラの映像は WebRTC でしか送れない(公式: guides/voice-webrtc の Share video)ので、アプリの中の Web 画面(WKWebView)でつなぐ。
 // API キーはこのページに渡さない。接続の申し込み(POST /v1/live/sessions)は GptLiveScreen.js がやり、返事の SDP だけを受け取る。
 // アプリ → ページ: window.rx({ type: "answer", sdp } / { type: "send", event } / { type: "stop" })
-// ページ → アプリ: { type: "offer" | "event" | "log" | "error" | "frame" | "slant" | "flow" | "closed", ... }
+// ページ → アプリ: { type: "offer" | "event" | "log" | "error" | "frame" | "slant" | "flow" | "motion" | "closed", ... }
 // connect: false なら OpenAI につながず、カメラの記録だけ(位置推定の材料を撮る)
 // slantWidth: 斜めの計算用の小さい写真(5秒に1回)。flowMs: 映像の流れ用の小さい写真の間隔(0 なら撮らない)
-export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs, slantWidth, connect = true, flowMs = 0 }) {
+// motionMs: 映像の動き(motionPage.js)を測る間隔。0 なら測らない
+import { MOTION_JS, MOTION_WIDTH } from "./motionPage";
+
+export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs, slantWidth, connect = true, flowMs = 0, motionMs = 0 }) {
   return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain}</style></head>
 <body><video id="v" autoplay playsinline muted></video><audio id="a" autoplay></audio>
 <script>
 (function () {
+${MOTION_JS}
   var post = function (o) { window.ReactNativeWebView.postMessage(JSON.stringify(o)); };
   var log = function (t) { post({ type: "log", text: t }); };
   var fail = function (where, e) { post({ type: "error", text: where + ": " + (e && (e.name + " " + e.message) || e) }); };
@@ -37,10 +41,33 @@ export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs, slantWi
       post({ type: type, at: Date.now(), b64: c.toDataURL("image/jpeg", quality).split(",")[1] });
     }, ms));
   }
+  // 映像の動き: 小さい灰色の画面を前の画面と比べる。1秒ぶんずつまとめて渡す
+  function motion() {
+    var v = document.getElementById("v"), c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true });
+    var prev = null, list = [], bad = 0;
+    timers.push(setInterval(function () {
+      if (!v.videoWidth || bad > 5) return;
+      try {
+        var at = Date.now(), w = ${MOTION_WIDTH}, h = Math.round(v.videoHeight * w / v.videoWidth) & ~3;
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; prev = null; }
+        x.drawImage(v, 0, 0, w, h);
+        var d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+        for (var i = 0; i < g.length; i++) g[i] = 0.3 * d[4 * i] + 0.59 * d[4 * i + 1] + 0.11 * d[4 * i + 2];
+        var p = motionPyr(g, w, h);
+        if (prev && at - prev.at < 2000) {
+          var m = motionShift(prev.p, p);
+          list.push([prev.at, at, m.dx, m.dy, m.score, m.second, Date.now() - at]);
+        }
+        prev = { at: at, p: p };
+        if (list.length * ${motionMs || 1000} >= 1000) { post({ type: "motion", list: list }); list = []; }
+      } catch (e) { if (++bad === 1) log("映像の動きを測れない: " + (e && e.message)); }
+    }, ${motionMs || 1000}));
+  }
   function recordFrames() {
     every("frame", ${frameWidth}, ${frameQuality}, ${frameIntervalMs});
     every("slant", ${slantWidth}, 0.9, 5000);
     if (${flowMs}) every("flow", 320, 0.7, ${flowMs || 1000});
+    if (${motionMs}) motion();
   }
   // 申し込みで映像の枠だけ取っておき、つながってからカメラの映像を流す(公式の順番)
   function shareCamera() {

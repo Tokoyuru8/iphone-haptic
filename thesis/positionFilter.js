@@ -6,9 +6,9 @@
 import { PRODUCTS, SHELF_LAYOUT } from "./storeDb";
 
 // 棚の横幅と、モニター部分の幅(mm。2026-11-12 実測 shelf-measure-20261112.md)
-const SHELF_W = { 1: 900, 2: 900, 3: 900, 4: 900, 5: 900, 6: 990, 7: 990 };
+export const SHELF_W = { 1: 900, 2: 900, 3: 900, 4: 900, 5: 900, 6: 990, 7: 990 };
 const MONITOR_W = 1260;
-const START = {
+export const START = {
   1: 0, 2: 900, 3: 1800 + MONITOR_W, 4: 2700 + MONITOR_W, // A列(棚1 → 4 の順に通る)
   7: 0, 6: 990, 5: 1980, // B列(棚7 → 5 の順に通る)
 };
