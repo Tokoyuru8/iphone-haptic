@@ -57,6 +57,8 @@ const POS_RULE = `
 - 止まることだけは、あなたの目も使ってください。目的の商品か、そのすぐ近くの商品が映像にはっきり映ったら、知らせを待たずに、すぐ「止まってください」と伝えてください。知らせと映像のどちらか早い方で止めます。`;
 const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
 const JUDGE_STALE_MS = 4000;
+// 斜めを声で言うのは、はっきり斜めのときだけ(12/22 レオ「言いすぎてもめんどいから大体真っ直ぐならいい」)。0.35 は 12/9 にレオが「斜め」とした所で約17度。検知と画面の表示は 0.2(約10度)のまま
+const SLANT_SAY_K = 0.35;
 const MOTION_MS = 200; // 映像の動きを測る間隔
 // 「記録だけ」の印。スマホの真ん中が棚の真ん中に来た瞬間に押す(位置の正解になる)
 const REC_MARKS = [1, 2, 3, 4, 7, 6, 5].map((n) => `棚${n}の真ん中`).concat(["止まった", "動き出した"]);
@@ -284,7 +286,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       addLog("slant", `${s.ms}ms k=${s.k === null ? "-" : s.k.toFixed(3)} lines=${s.nLines} sharp=${s.sharp} side=${s.side}`);
       const h = headingDeg(s);
       if (h !== null) { r.heading = h; r.headingAt = Date.now(); } else if (Date.now() - (r.headingAt || 0) > 8000) r.heading = null;
-      if (r.assist && r.ready) tell(r.assist.onSlant(s.side, Date.now()));
+      if (r.assist && r.ready) tell(r.assist.onSlant(s.side !== "UNKNOWN" && Math.abs(s.k) < SLANT_SAY_K ? "STRAIGHT" : s.side, Date.now()));
     } catch (e) {
       addLog("error", `斜め: ${e?.message}`);
     }

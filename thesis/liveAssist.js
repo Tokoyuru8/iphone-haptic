@@ -240,10 +240,12 @@ export class LiveAssist {
     const s = side === "LEFT" || side === "RIGHT" ? side : "";
     const again = s && s === this.slant.prev;
     this.slant.prev = s;
-    if (!again || this.near || !this.target || now - this.slant.saidAt < SLANT_REPEAT_MS) return [];
+    if (side === "STRAIGHT") this.slant.said = ""; // まっすぐに戻ったら、次に斜めになったときまた言う
+    if (!again || this.slant.said === s || this.near || !this.target || now - this.slant.saidAt < SLANT_REPEAT_MS) return [];
     const row = SHELF_LAYOUT[this.shelf]?.side;
     if (!row) return [];
     this.slant.saidAt = now;
+    this.slant.said = s; // 同じ斜めは1回だけ
     const frontNear = row === "A" ? s === "LEFT" : s === "RIGHT";
     const turn = (row === "A") === frontNear ? "左" : "右";
     return [{ type: "instructions", text: `${NOTE}カートが棚に対して斜めです。カートの前を少し${turn}に向けるよう、短く伝えてください。` }];
