@@ -3,6 +3,7 @@
 import { askOpenAI, askGemini } from "../bench/visionClients";
 import { NEAR_QUESTION, OPENAI_VISION_URL } from "../bench/visionConfig";
 import { LOCATOR_MODELS } from "./locator";
+import { targetX } from "./shelfMap";
 import { PRODUCTS, SHELF_LAYOUT, findByExactName, voteShelf } from "./storeDb";
 
 const NAMES = [...new Set(PRODUCTS.map((p) => p.name))];
@@ -94,10 +95,19 @@ const VIB_MS = { far: 1500, mid: 700, near: 300 };
 const NEAR_REPEAT_MS = 6000;
 const SLANT_REPEAT_MS = 15000;
 const PICK_REPEAT_MS = 6000;
+// 位置推定を案内に使うときの線引き(12/22 夜 レオ「位置推定の結果を組み込んで」)。今日の8本で、ずれの平均は15cm
+const POS_SD_MAX = 300; // 不確かさ(mm)がこれより大きければ使わず、写真の棚だけで決める(前のやり方)
+const AT_MM = 300; // 目的の商品の前とみなす
+const LEFT_MM = 500; // 着いたあと、これだけ離れたら言い直す
+const CLOSE_MM = 800; // 「あと少し」
+const POS_GAP_MS = 3000;
+const POS_KEEP_MS = 6000; // 位置が少しのあいだ不確かになっても、前のやり方の知らせを混ぜない(8本の試しで矛盾が出たため)
+const lenText = (mm) => (mm < 950 ? `約${Math.max(10, Math.round(mm / 100) * 10)}センチ` : `約${Math.round(mm / 500) / 2}メートル`);
 
 // 1試行ぶんの判断。each は [{ type: "instructions" | "thinking", text }] を返す
 export class LiveAssist {
-  constructor({ nearRows, arriveBox }) {
+  constructor({ nearRows, arriveBox, usePos = false }) {
+    this.usePos = usePos;
     this.nearRows = nearRows || null;
     this.arriveBox = arriveBox || null;
     this.setTarget(null);
@@ -113,6 +123,39 @@ export class LiveAssist {
     this.near = false;
     this.arrived = false;
     this.pick = { last: "", saidAt: 0, done: false };
+    this.pos = { x: t ? targetX(t) : 0, rem: null, at: false, key: "", dir: "", saidAt: 0, okAt: 0 };
+  }
+
+  // 位置推定の「今の位置」(positionTracker.at)。映像の動きが届くたびに呼ぶ。同じ列にいるとき、目的の商品までの残りを知らせる
+  onPosition(p, now) {
+    const t = this.target;
+    const s = this.pos;
+    s.rem = null;
+    if (!this.usePos || !t || this.near || this.arrived || !p || p.sd > POS_SD_MAX || p.side !== SHELF_LAYOUT[t.shelf].side) return [];
+    const rem = s.x - p.x; // + なら、まだ前にある
+    s.rem = rem;
+    s.okAt = now;
+    if (p.shelf !== null) this.shelf = p.shelf;
+    const d = Math.abs(rem);
+    if (s.at && d <= LEFT_MM) return [];
+    if (d <= AT_MM) {
+      s.at = true;
+      s.key = "at";
+      s.saidAt = now;
+      return [{ type: "instructions", text: `${NOTE}目的の商品のちょうど前に来ました。今すぐ止まるよう、短く伝えてください。` }];
+    }
+    const passed = s.at;
+    s.at = false;
+    const dir = rem > 0 ? "前" : "後ろ";
+    const key = `${dir}${d <= CLOSE_MM ? "close" : d <= 2000 ? "mid" : "far"}`;
+    if (key === s.key || (now - s.saidAt < POS_GAP_MS && !passed)) return [];
+    const turned = dir !== s.dir;
+    s.key = key;
+    s.dir = dir;
+    s.saidAt = now;
+    const go = dir === "前" ? "前へ進んで" : "後ろに下がって";
+    if (d <= CLOSE_MM) return [{ type: "instructions", text: `${NOTE}${passed ? "目的の商品の前から離れました。" : ""}目的の商品まで、${dir}へあと${lenText(d)}です。ゆっくり${go}もらってください。` }];
+    return [{ type: turned ? "instructions" : "thinking", text: `${NOTE}目的の商品まで、${dir}へ${lenText(d)}です。${go}もらってください。` }];
   }
 
   // 取った商品の照合(thesis/productLook.js の checkPick の結果)。2回続けて同じ答えなら知らせる
@@ -137,10 +180,11 @@ export class LiveAssist {
     const t = this.target;
     const out = [];
     if (!t || !r.ok || this.arrived) return out;
+    const live = now - this.pos.okAt < POS_KEEP_MS; // 位置推定が使えている
     // 棚は2回続けて同じなら決まり(Y と同じ)
     if (r.shelf !== null) {
       this.cand = r.shelf === this.cand.shelf ? { shelf: r.shelf, n: this.cand.n + 1 } : { shelf: r.shelf, n: 1 };
-      if (this.cand.n >= 2) this.shelf = r.shelf;
+      if (this.cand.n >= 2 && !live) this.shelf = r.shelf; // 位置推定が使えているときは、そちらの棚を使う
     }
     const size = r.box ? Math.max(Math.abs(r.box[2] - r.box[0]), Math.abs(r.box[3] - r.box[1])) : null;
     if (this.arriveBox && size !== null && size >= this.arriveBox) {
@@ -150,7 +194,8 @@ export class LiveAssist {
       return out;
     }
     if (this.shelf === null) return out;
-    if (this.shelf !== t.shelf) {
+    if (live && !this.pos.at) return out; // 残りの距離は onPosition が知らせる
+    if (this.shelf !== t.shelf && !live) {
       if (this.shelf !== this.saidShelf) {
         this.saidShelf = this.shelf;
         this.near = false;

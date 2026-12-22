@@ -20,6 +20,9 @@ import { LiveAssist, resolveTarget, judgeFrame } from "../thesis/liveAssist";
 import { lookUp, checkPick } from "../thesis/productLook";
 import { PositionTracker } from "../thesis/positionTracker";
 import { START, SHELF_W } from "../thesis/positionFilter";
+import { targetX, distanceMm, headingDeg } from "../thesis/shelfMap";
+import { SHELF_LAYOUT } from "../thesis/storeDb";
+import ShelfMap from "./ShelfMap";
 import { LOCATOR_MODELS } from "../thesis/locator";
 import { slantFromJpegBase64, SLANT_WIDTH } from "../thesis/slantLines";
 import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
@@ -45,12 +48,15 @@ const ASSIST_RULES = `アプリからの知らせ:
 // 見た目の照合を使うときだけ足す決まり(12/22 14:55 に 150g を「400グラムです」と言い切ったため)
 const PICK_RULE = `
 - 手に取った商品が目的の商品かどうかは、アプリが確かめて知らせます。知らせが来るまで「合っています」「それです」と言い切らず、「確かめています」と伝えてください。`;
+// 位置推定を案内に使うときだけ足す決まり
+const POS_RULE = `
+- 「目的の商品まで、前へ約○センチ」などの知らせは、カートの動きを足して今の位置に直したものです(ずれは平均15センチほど)。残りの長さは「あと1メートルくらい」のように大まかに伝えてください。止まる知らせが来たら、ほかの話をやめて、すぐに「止まってください」と伝えてください。`;
 const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
 const JUDGE_STALE_MS = 4000;
 const MOTION_MS = 200; // 映像の動きを測る間隔
 // 「記録だけ」の印。スマホの真ん中が棚の真ん中に来た瞬間に押す(位置の正解になる)
 const REC_MARKS = [1, 2, 3, 4, 7, 6, 5].map((n) => `棚${n}の真ん中`).concat(["止まった", "動き出した"]);
-// 位置を画面に出す言葉(試し。案内にはまだ使わない)
+// 位置を画面に出す言葉
 function whereText(p) {
   if (!p) return "まだ分からない";
   if (p.shelf === null) return `棚のあいだ ±${Math.round(p.sd / 10)}cm`;
@@ -80,6 +86,8 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
   const [targetName, setTargetName] = useState("");
   const [html, setHtml] = useState("");
   const [where, setWhere] = useState("");
+  const [usePos, setUsePos] = useState(true); // 位置推定を案内に使う。オフなら写真の棚だけ(前のやり方)
+  const [map, setMap] = useState({ pos: null, dist: null, heading: null, target: null });
   const [camPerm, requestCamPerm] = useCameraPermissions();
   const [micPerm, requestMicPerm] = useMicrophonePermissions();
   const webRef = useRef(null);
@@ -203,6 +211,20 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
     }
   };
 
+  // 今の位置を出し直す: 地図に描いて、案内にも渡す
+  const showPos = (r, t) => {
+    if (!r.tracker || r.mode === "REC") return;
+    const p = r.tracker.at(t);
+    const g = r.assist?.target;
+    setWhere(p ? `${whereText(p)}　棚まで約${Math.round(distanceMm(r.tracker.view) / 100) * 10}cm(目安)${r.heading === null ? "" : `　向き ${Math.abs(r.heading) < 5 ? "まっすぐ" : `${r.heading > 0 ? "右" : "左"}へ約${Math.round(Math.abs(r.heading) / 5) * 5}度`}`}` : "まだ分からない");
+    setMap({ pos: p, dist: distanceMm(r.tracker.view), heading: r.heading, target: g ? { side: SHELF_LAYOUT[g.shelf].side, x: targetX(g), shelf: g.shelf } : null });
+    if (r.assist && r.ready && !r.stopping) {
+      const out = r.assist.onPosition(p, Date.now());
+      if (out.length) addLog("guide", `t=${t.toFixed(1)} x=${Math.round(p.x)} 残り=${Math.round(r.assist.pos.rem)} sd=${Math.round(p.sd)}`);
+      tell(out);
+    }
+  };
+
   const setVib = (r, v) => {
     clearTimeout(r.vibTimer);
     r.vibTimer = null;
@@ -232,12 +254,12 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       const t = ((at - r.startAt) / 1000).toFixed(1);
       if (!j.ok) { addLog("error", `判断 t=${t} ${j.ms}ms ${j.error}`); return; }
       addLog("locate", `t=${t} ${j.ms}ms shelf=${j.shelf ?? "-"} rows=${j.rows ?? "-"} box=${JSON.stringify(j.box)} products=${j.products.join("|")} items=${JSON.stringify(j.items.map((p) => [p.name, p.x]))}`);
-      // 位置推定(試し): 写真を撮った時刻の答えとして入れ、今の位置を出す。案内にはまだ使わない
+      // 位置推定: 写真を撮った時刻の答えとして入れ、今の位置を出す
       if (r.tracker) {
         const how = r.tracker.addFix(j.items, (at - r.startAt) / 1000);
         const p = r.tracker.at((Date.now() - r.startAt) / 1000);
         addLog("pos", `t=${t} ${how} ${p ? `side=${p.side} x=${Math.round(p.x)} sd=${Math.round(p.sd)} shelf=${p.shelf ?? "-"} view=${Math.round(r.tracker.view)}` : "-"}`);
-        setWhere(whereText(p));
+        showPos(r, (Date.now() - r.startAt) / 1000);
       }
       if (Date.now() - at > JUDGE_STALE_MS) { addLog("log", "古い判断なので使わない"); return; }
       tell(r.assist.onFrame(j, Date.now()));
@@ -255,6 +277,8 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
     try {
       const s = slantFromJpegBase64(b64);
       addLog("slant", `${s.ms}ms k=${s.k === null ? "-" : s.k.toFixed(3)} lines=${s.nLines} sharp=${s.sharp} side=${s.side}`);
+      const h = headingDeg(s);
+      if (h !== null) { r.heading = h; r.headingAt = Date.now(); } else if (Date.now() - (r.headingAt || 0) > 8000) r.heading = null;
       if (r.assist && r.ready) tell(r.assist.onSlant(s.side, Date.now()));
     } catch (e) {
       addLog("error", `斜め: ${e?.message}`);
@@ -277,9 +301,9 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       const logFile = new File(dir, "log.tsv");
       logFile.create({ overwrite: true });
       runRef.current = {
-        dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0, talk: [], ready: false, tracker: mode === "X" ? null : new PositionTracker(), mode, useVib, useLook, judgeModel,
+        dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0, talk: [], ready: false, tracker: mode === "X" ? null : new PositionTracker(), mode, useVib, useLook, judgeModel, heading: null,
         keys: { openai: apiKey, gemini: await loadApiKey("gemini") },
-        assist: mode === "ASSIST" ? new LiveAssist({ nearRows, arriveBox }) : null,
+        assist: mode === "ASSIST" ? new LiveAssist({ nearRows, arriveBox, usePos }) : null,
       };
     } catch (e) {
       setStatus(`記録の準備に失敗: ${e?.message}`);
@@ -291,11 +315,12 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
     setSeconds(0);
     setTargetName("");
     setWhere("");
+    setMap({ pos: null, dist: null, heading: null, target: null });
     setHtml(gptLivePage({
       frameWidth: FRAME_WIDTH, frameQuality: FRAME_JPEG_QUALITY, frameIntervalMs: FRAME_INTERVAL_MS,
-      slantWidth: SLANT_WIDTH, connect: mode !== "REC", flowMs: mode === "REC" ? FLOW_MS : 0, motionMs: mode === "X" ? 0 : MOTION_MS,
+      slantWidth: SLANT_WIDTH, slantMs: mode === "ASSIST" ? 2500 : 5000, connect: mode !== "REC", flowMs: mode === "REC" ? FLOW_MS : 0, motionMs: mode === "X" ? 0 : MOTION_MS,
     }));
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} look=${useLook} judge=${judgeModel}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} look=${useLook} pos=${usePos} judge=${judgeModel}` : ""}`);
     r.clock = setInterval(() => {
       setElapsed(Math.floor((Date.now() - startAt) / 1000));
       if (Date.now() - startAt > MAX_RUN_MS) stop("10分たったので自動で停止");
@@ -316,7 +341,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
         body: JSON.stringify({
           session: {
             model: GPT_LIVE_MODEL,
-            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}${r.assist ? `\n\n${ASSIST_RULES}${r.useLook ? PICK_RULE : ""}` : ""}`,
+            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}${r.assist ? `\n\n${ASSIST_RULES}${usePos ? POS_RULE : ""}${r.useLook ? PICK_RULE : ""}` : ""}`,
             audio: { output: { voice: OPENAI_VOICE } },
           },
           transport: { type: "webrtc", sdp },
@@ -398,6 +423,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       m.list.forEach(([a, b, dx, , score, second]) => r.tracker?.addMotion(s(a), s(b), { dx, score, second }));
       // 1つ = 始め,終わり,横,縦,合い具合,2番目,かかったミリ秒
       addLog("motion", m.list.map(([a, b, dx, dy, sc, se, ms]) => [s(a).toFixed(2), s(b).toFixed(2), dx.toFixed(4), dy.toFixed(4), sc.toFixed(2), se.toFixed(2), ms].join(",")).join(" "));
+      if (m.list.length) showPos(r, s(m.list[m.list.length - 1][1]));
     } else if (m.type === "slant") slant(r, m.b64);
     else if (m.type === "closed") finish(r.stopping || m.reason);
   };
@@ -466,11 +492,14 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
             <Switch value={useVib} onValueChange={setUseVib} disabled={running} />
           </View>
           <View style={styles.row}>
+            <Text style={[styles.label, { flex: 1 }]}>位置推定を案内に使う(目的の商品までの残り)</Text>
+            <Switch value={usePos} onValueChange={setUsePos} disabled={running} />
+          </View>
+          <View style={styles.row}>
             <Text style={[styles.label, { flex: 1 }]}>見た目をネットで調べて、取った商品を確かめる(1回 約1.5円＋文字の分。ふだんはオフ)</Text>
             <Switch value={useLook} onValueChange={setUseLook} disabled={running} />
           </View>
           {targetName ? <Text style={styles.info}>目的: {targetName}</Text> : null}
-          {where ? <Text style={styles.info}>今の位置(試し): {where}</Text> : null}
         </>
       )}
       <View style={styles.cameraBox}>
@@ -491,6 +520,12 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
           />
         )}
       </View>
+      {mode === "ASSIST" && (
+        <>
+          <ShelfMap {...map} />
+          {where ? <Text style={styles.info}>{where}</Text> : null}
+        </>
+      )}
       <Text style={styles.status}>{status}</Text>
       <Text style={styles.info}>
         {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}　料金の対象 {Math.round(seconds)}秒

@@ -8,7 +8,7 @@
 // motionMs: 映像の動き(motionPage.js)を測る間隔。0 なら測らない
 import { MOTION_JS, MOTION_WIDTH } from "./motionPage";
 
-export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs, slantWidth, connect = true, flowMs = 0, motionMs = 0 }) {
+export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs, slantWidth, connect = true, flowMs = 0, motionMs = 0, slantMs = 5000 }) {
   return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain}</style></head>
 <body><video id="v" autoplay playsinline muted></video><audio id="a" autoplay></audio>
@@ -41,7 +41,7 @@ ${MOTION_JS}
       post({ type: type, at: Date.now(), b64: c.toDataURL("image/jpeg", quality).split(",")[1] });
     }, ms));
   }
-  // 映像の動き: 小さい灰色の画面を前の画面と比べる。1秒ぶんずつまとめて渡す
+  // 映像の動き: 小さい灰色の画面を前の画面と比べる。0.4秒ぶんずつまとめて渡す(12/22 夜 位置をすぐ案内に使うため。前は1秒)
   function motion() {
     var v = document.getElementById("v"), c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true });
     var prev = null, list = [], bad = 0;
@@ -59,13 +59,13 @@ ${MOTION_JS}
           list.push([prev.at, at, m.dx, m.dy, m.score, m.second, Date.now() - at]);
         }
         prev = { at: at, p: p };
-        if (list.length * ${motionMs || 1000} >= 1000) { post({ type: "motion", list: list }); list = []; }
+        if (list.length * ${motionMs || 1000} >= 400) { post({ type: "motion", list: list }); list = []; }
       } catch (e) { if (++bad === 1) log("映像の動きを測れない: " + (e && e.message)); }
     }, ${motionMs || 1000}));
   }
   function recordFrames() {
     every("frame", ${frameWidth}, ${frameQuality}, ${frameIntervalMs});
-    every("slant", ${slantWidth}, 0.9, 5000);
+    every("slant", ${slantWidth}, 0.9, ${slantMs});
     if (${flowMs}) every("flow", 320, 0.7, ${flowMs || 1000});
     if (${motionMs}) motion();
   }
