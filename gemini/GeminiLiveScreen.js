@@ -137,6 +137,9 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
   const [proactiveVideo, setProactiveVideo] = useState(false);
   // 12/9 夜 レオ: マイクに iPhone のエコー消しをかける(試し。オフが今まで)
   const [echoCancel, setEchoCancel] = useState(false);
+  // 12/22 レオ: スピーカーで声が途中から小さくなる。写真を撮る瞬間に iPhone がほかの音を下げている疑い
+  //   → Live の声が鳴っているあいだは写真を撮らない。オンにすると今までどおり撮る(比べる用)
+  const [photoWhileTalking, setPhotoWhileTalking] = useState(false);
   const [subjectId, setSubjectId] = useState("");
   const [logFileName, setLogFileName] = useState("");
 
@@ -1305,6 +1308,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
     if (!cameraReadyRef.current && Date.now() - startTimeRef.current < 4000) return;
     const session = sessionRef.current;
     if (!cameraRef.current || !session || !session.ready || capturingRef.current) return;
+    if (!photoWhileTalking && (audioRef.current?.playingUntil?.() || 0) > Date.now()) return;
     capturingRef.current = true;
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.7, shutterSound: false });
@@ -1406,7 +1410,7 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
       setLogFileName("(保存できない)");
     }
     const P = PROVIDERS[provider];
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} echoCancel=${echoCancel} gain=auto${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${sid} provider=${P.label} model=${P.model} instruction=${useInstruction} vibrate=${useVibrate} proactiveVideo=${proactiveVideo} echoCancel=${echoCancel} gain=auto photoWhileTalking=${photoWhileTalking}${provider === "openai" ? ` noise=${OPENAI_NOISE_REDUCTION}` : ""}${isThesis ? ` variant=thesis stage=${stage} autoLocate=${USES_LOCATOR(stage) && autoLocate} locator=${locatorModel}` : ""}`);
 
     // 旧(〜12/9): const audio = new LiveAudio();
     const audio = new LiveAudio({ echoCancel });
@@ -1803,6 +1807,10 @@ export default function GeminiLiveScreen({ onVibrate, onStopped, variant = "alon
         {/* 文が長いとスイッチが画面の外に押し出されていた */}
         <Text style={[styles.label, { flexShrink: 1, marginRight: 8 }]}>マイクのエコー消し(試し)</Text>
         <Switch value={echoCancel} onValueChange={setEchoCancel} disabled={running} />
+      </View>
+      <View style={styles.row}>
+        <Text style={[styles.label, { flexShrink: 1, marginRight: 8 }]}>声の間も写真を撮る(試し)</Text>
+        <Switch value={photoWhileTalking} onValueChange={setPhotoWhileTalking} disabled={running} />
       </View>
       {provider === "gemini" && (
         <View style={styles.row}>
