@@ -1,0 +1,183 @@
+// GPT-Live に「アプリの判断」を渡す部分(2026-12-22 レオ「近さの線引きとか到着の枠できてない」)
+// 話すのは Live、位置・近さ・到着・斜めを決めるのはアプリ。線引きの意味は Y(thesis/yNav.js)と同じ
+import { askOpenAI, askGemini } from "../bench/visionClients";
+import { NEAR_QUESTION, OPENAI_VISION_URL } from "../bench/visionConfig";
+import { LOCATOR_MODELS } from "./locator";
+import { PRODUCTS, SHELF_LAYOUT, findByExactName, voteShelf } from "./storeDb";
+
+const NAMES = [...new Set(PRODUCTS.map((p) => p.name))];
+
+// 会話から、目的の商品を1つ決める。決められなければ null
+export async function resolveTarget(openaiKey, talk) {
+  const prompt =
+    "視覚障がいのある利用者(U)と、買い物を案内する AI(A)の会話です(音声の文字起こしなので、聞き違いがあり得ます)。\n" +
+    `${talk.join("\n")}\n\n店の商品一覧:\n${NAMES.map((n) => `- ${n}`).join("\n")}\n\n` +
+    "利用者が今探している商品を、一覧から1つ選んでください。味・種類・容量が会話と食い違う商品は選ばない。" +
+    "利用者がまだ1つに決めていないとき(メーカーや容量が残っているとき)や、一覧にないときは null。\n" +
+    'JSON だけで答えてください: {"name": "一覧の名前そのまま" または null}';
+  const res = await fetch(OPENAI_VISION_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${openaiKey}` },
+    body: JSON.stringify({
+      model: "gpt-5.6-terra", // Y の商品名の照合(yResolveSpoken)と同じ
+      reasoning_effort: "none",
+      response_format: { type: "json_object" },
+      messages: [{ role: "user", content: prompt }],
+      max_completion_tokens: 200,
+    }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(`${res.status} ${body?.error?.message || ""}`.slice(0, 200));
+  return findByExactName(JSON.parse(body?.choices?.[0]?.message?.content || "{}")?.name);
+}
+
+function judgePrompt(target) {
+  return `これはスーパーの棚を iPhone の背面カメラで撮った写真です。
+目的の商品:『${target.name}』
+
+1. products: 写真に映っている商品のうち、下の一覧にあるものを、一覧の名前そのまま(1文字も変えずに)全部。自信がないものは入れない。容量・味まで見分けられないものも入れない。
+2. target_found: 目的の商品が映っていれば true。
+3. target_box: 目的の商品の枠 [左, 上, 右, 下](写真の左上が0、右下が1)。映っていなければ null。
+4. ${NEAR_QUESTION}
+
+JSON だけで答えてください:
+{"products":["..."],"target_found":false,"target_box":null,"rows_visible":3,"items_across":5}
+
+一覧:
+${NAMES.join("\n")}`;
+}
+
+// 写真1枚を調べる。{ ok, ms, products, shelf, box, rows, error }
+export async function judgeFrame(modelId, keys, target, b64) {
+  const m = LOCATOR_MODELS.find((x) => x.id === modelId) || LOCATOR_MODELS[0];
+  const key = keys[m.keyProvider];
+  if (!key) return { ok: false, ms: 0, error: `${m.keyProvider} のキーがない` };
+  const prompt = judgePrompt(target);
+  const r = m.keyProvider === "openai"
+    ? await askOpenAI(key, prompt, b64, m.id, m.effort)
+    : await askGemini(key, m.id, m.thinkingLevel, prompt, b64);
+  if (!r.ok) return { ok: false, ms: r.ms, error: r.error };
+  const j = r.json || {};
+  const products = Array.isArray(j.products) ? j.products.filter((x) => typeof x === "string") : [];
+  const b = j.target_found === true && Array.isArray(j.target_box) && j.target_box.length === 4 ? j.target_box.map(Number) : null;
+  const rows = Number(j.rows_visible);
+  return {
+    ok: true, ms: r.ms, products,
+    shelf: voteShelf(products)?.shelf ?? null,
+    box: b && b.every(Number.isFinite) ? b : null,
+    rows: Number.isFinite(rows) && rows > 0 ? rows : null,
+  };
+}
+
+// カートが進む順で、今の棚から目的の棚への動き(指示文のモード1の決まりと同じ)
+function moveText(cur, tgt) {
+  const a = SHELF_LAYOUT[cur];
+  const b = SHELF_LAYOUT[tgt];
+  if (!a || !b) return "";
+  if (a.side !== b.side) {
+    if (a.side === "B") return "スマホを右に向けてもらってください";
+    return a.idx > SHELF_LAYOUT[3].idx
+      ? "まだ前へ進みます。棚3の前に来たら、スマホを左に向けてもらってください"
+      : "スマホを左に向けて、前に進んでもらってください";
+  }
+  const forward = a.side === "A" ? b.idx < a.idx : b.idx > a.idx;
+  return forward ? "前へ進んでもらってください" : "後ろに下がってもらってください";
+}
+
+const NOTE = "[システム] アプリの位置推定: ";
+// 振動の間隔(ミリ秒)。Y の LEVEL_TO_GAP_MS + 300 と同じ 1.5秒 / 0.7秒 / 0.3秒
+const VIB_MS = { far: 1500, mid: 700, near: 300 };
+const NEAR_REPEAT_MS = 6000;
+const SLANT_REPEAT_MS = 15000;
+
+// 1試行ぶんの判断。each は [{ type: "instructions" | "thinking", text }] を返す
+export class LiveAssist {
+  constructor({ nearRows, arriveBox }) {
+    this.nearRows = nearRows || null;
+    this.arriveBox = arriveBox || null;
+    this.setTarget(null);
+    this.slant = { prev: "", saidAt: 0 };
+  }
+
+  setTarget(t) {
+    this.target = t;
+    this.shelf = null; // 最後に確かめた棚
+    this.saidShelf = null;
+    this.cand = { shelf: null, n: 0 };
+    this.farSaidAt = 0;
+    this.near = false;
+    this.arrived = false;
+  }
+
+  onFrame(r, now) {
+    const t = this.target;
+    const out = [];
+    if (!t || !r.ok || this.arrived) return out;
+    // 棚は2回続けて同じなら決まり(Y と同じ)
+    if (r.shelf !== null) {
+      this.cand = r.shelf === this.cand.shelf ? { shelf: r.shelf, n: this.cand.n + 1 } : { shelf: r.shelf, n: 1 };
+      if (this.cand.n >= 2) this.shelf = r.shelf;
+    }
+    const size = r.box ? Math.max(Math.abs(r.box[2] - r.box[0]), Math.abs(r.box[3] - r.box[1])) : null;
+    if (this.arriveBox && size !== null && size >= this.arriveBox) {
+      this.arrived = true;
+      this.near = true;
+      out.push({ type: "instructions", text: `${NOTE}到着しました。目的の商品が、カメラの${boxWhere(r.box)}に大きく映っています。手を伸ばして取るところを案内してください。` });
+      return out;
+    }
+    if (this.shelf === null) return out;
+    if (this.shelf !== t.shelf) {
+      if (this.shelf !== this.saidShelf) {
+        this.saidShelf = this.shelf;
+        this.near = false;
+        out.push({ type: "thinking", text: `${NOTE}利用者は今、棚${this.shelf}の前です(目的は棚${t.shelf})。${moveText(this.shelf, t.shelf)}。棚の番号は言わないでください。` });
+      }
+      return out;
+    }
+    if (this.saidShelf !== t.shelf) this.saidShelf = t.shelf;
+    if (this.near) return out;
+    if (this.nearRows && r.rows !== null && r.rows > this.nearRows) {
+      if (now - this.farSaidAt > NEAR_REPEAT_MS) {
+        this.farSaidAt = now;
+        out.push({ type: "instructions", text: `${NOTE}目的の棚の方を向いていますが、まだ遠くて手が届きません。手を伸ばす案内はまだしないで、棚に近づくよう短く伝えてください。` });
+      }
+    } else if (!this.nearRows || r.rows !== null) {
+      this.near = true;
+      out.push({ type: "instructions", text: `${NOTE}目的の棚の前に、手が届く近さで着きました。止まってもらい、スマホを手に持って棚に向けてもらってから、商品の位置を案内してください。` });
+    }
+    return out;
+  }
+
+  // 斜め(thesis/slantLines.js の結果)。2回続けて同じ向きなら知らせる。直す向きの決め方は Y と同じ
+  onSlant(side, now) {
+    const s = side === "LEFT" || side === "RIGHT" ? side : "";
+    const again = s && s === this.slant.prev;
+    this.slant.prev = s;
+    if (!again || this.near || !this.target || now - this.slant.saidAt < SLANT_REPEAT_MS) return [];
+    const row = SHELF_LAYOUT[this.shelf]?.side;
+    if (!row) return [];
+    this.slant.saidAt = now;
+    const frontNear = row === "A" ? s === "LEFT" : s === "RIGHT";
+    const turn = (row === "A") === frontNear ? "左" : "右";
+    return [{ type: "instructions", text: `${NOTE}カートが棚に対して斜めです。カートの前を少し${turn}に向けるよう、短く伝えてください。` }];
+  }
+
+  // 振動の向きと間隔(棚の前に着いてから、目的の商品が画面の真ん中から外れているあいだ)。鳴らさないときは null
+  vibration(r) {
+    if (!this.near || !r.ok || !r.box) return null;
+    const dx = (r.box[0] + r.box[2]) / 2 - 0.5;
+    const dy = (r.box[1] + r.box[3]) / 2 - 0.5;
+    const d = Math.max(Math.abs(dx), Math.abs(dy));
+    if (d < 0.12) return null;
+    const dir = Math.abs(dy) > Math.abs(dx) ? (dy < 0 ? "UP" : "DOWN") : dx < 0 ? "LEFT" : "RIGHT";
+    return { dir, ms: d > 0.35 ? VIB_MS.far : d > 0.22 ? VIB_MS.mid : VIB_MS.near };
+  }
+}
+
+function boxWhere(b) {
+  const cx = (b[0] + b[2]) / 2;
+  const cy = (b[1] + b[3]) / 2;
+  const h = cx < 0.35 ? "左" : cx > 0.65 ? "右" : "";
+  const v = cy < 0.35 ? "上" : cy > 0.65 ? "下" : "";
+  return h || v ? `${h}${v}` + (h && v ? "" : "の方") : "真ん中";
+}

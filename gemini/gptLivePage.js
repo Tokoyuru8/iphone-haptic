@@ -2,8 +2,10 @@
 // カメラの映像は WebRTC でしか送れない(公式: guides/voice-webrtc の Share video)ので、アプリの中の Web 画面(WKWebView)でつなぐ。
 // API キーはこのページに渡さない。接続の申し込み(POST /v1/live/sessions)は GptLiveScreen.js がやり、返事の SDP だけを受け取る。
 // アプリ → ページ: window.rx({ type: "answer", sdp } / { type: "send", event } / { type: "stop" })
-// ページ → アプリ: { type: "offer" | "event" | "log" | "error" | "frame" | "closed", ... }
-export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs }) {
+// ページ → アプリ: { type: "offer" | "event" | "log" | "error" | "frame" | "slant" | "flow" | "closed", ... }
+// connect: false なら OpenAI につながず、カメラの記録だけ(位置推定の材料を撮る)
+// slantWidth: 斜めの計算用の小さい写真(5秒に1回)。flowMs: 映像の流れ用の小さい写真の間隔(0 なら撮らない)
+export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs, slantWidth, connect = true, flowMs = 0 }) {
   return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain}</style></head>
 <body><video id="v" autoplay playsinline muted></video><audio id="a" autoplay></audio>
@@ -22,6 +24,24 @@ export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs }) {
     try { if (pc) pc.close(); } catch (e) {}
     post({ type: "closed", reason: reason });
   }
+  // カメラの写真を一定の間隔でアプリに渡す(送っている映像と同じもの)
+  function every(type, width, quality, ms) {
+    var v = document.getElementById("v"), c = document.createElement("canvas");
+    timers.push(setInterval(function () {
+      if (!v.videoWidth) return;
+      c.width = width;
+      c.height = Math.round(v.videoHeight * c.width / v.videoWidth);
+      var x = c.getContext("2d");
+      x.imageSmoothingQuality = "high";
+      x.drawImage(v, 0, 0, c.width, c.height);
+      post({ type: type, at: Date.now(), b64: c.toDataURL("image/jpeg", quality).split(",")[1] });
+    }, ms));
+  }
+  function recordFrames() {
+    every("frame", ${frameWidth}, ${frameQuality}, ${frameIntervalMs});
+    every("slant", ${slantWidth}, 0.9, 5000);
+    if (${flowMs}) every("flow", 320, 0.7, ${flowMs || 1000});
+  }
   // 申し込みで映像の枠だけ取っておき、つながってからカメラの映像を流す(公式の順番)
   function shareCamera() {
     var track = stream.getVideoTracks()[0];
@@ -29,15 +49,7 @@ export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs }) {
       var s = track.getSettings ? track.getSettings() : {};
       log("カメラを流し始めた " + s.width + "x" + s.height);
     }).catch(function (e) { fail("カメラを流せない", e); });
-    // 記録用の写真(送っている映像と同じもの)
-    var v = document.getElementById("v"), c = document.createElement("canvas");
-    timers.push(setInterval(function () {
-      if (!v.videoWidth) return;
-      c.width = ${frameWidth};
-      c.height = Math.round(v.videoHeight * c.width / v.videoWidth);
-      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-      post({ type: "frame", b64: c.toDataURL("image/jpeg", ${frameQuality}).split(",")[1] });
-    }, ${frameIntervalMs}));
+    recordFrames();
     // 映像と声が本当に流れているかを10秒ごとに残す
     timers.push(setInterval(function () {
       pc.getStats().then(function (st) {
@@ -61,7 +73,7 @@ export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs }) {
       if (dc && dc.readyState === "open") {
         dc.send(JSON.stringify({ type: "session.close" }));
         setTimeout(function () { cleanup("session.closed が来なかった"); }, 4000);
-      } else cleanup("つながる前に停止");
+      } else cleanup(${connect} ? "つながる前に停止" : "記録を停止");
     }
   };
   function gathered() {
@@ -80,6 +92,11 @@ export function gptLivePage({ frameWidth, frameQuality, frameIntervalMs }) {
     });
     if (done) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
     document.getElementById("v").srcObject = new MediaStream(stream.getVideoTracks());
+    if (!${connect}) {
+      recordFrames();
+      log("記録だけ(OpenAI にはつながない)");
+      return;
+    }
     pc = new RTCPeerConnection();
     pc.addEventListener("track", function (e) {
       var a = document.getElementById("a");

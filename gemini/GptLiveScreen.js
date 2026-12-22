@@ -1,5 +1,5 @@
 // GPT-Live(gpt-live-1.2)の画面(2026-12-22 レオ「今あるのは消さないで、GPT の Live も」)
-// 条件は修論本審査版の X と同じ(商品 DB と指示文を渡すだけ。Live が自分で判断して案内する)。
+// 「Live に任せる」の条件は修論本審査版の X と同じ(商品 DB と指示文を渡すだけ。Live が自分で判断して案内する)。
 // 今までの Gemini / ChatGPT(Realtime) の画面とは別の部品にして、そちらには手を入れない。
 // 確かめた公式(2026-12-22):
 //   つなぎ方・映像: https://developers.openai.com/api/docs/guides/voice-webrtc.md?api=live
@@ -7,7 +7,7 @@
 //   裏方への依頼: https://developers.openai.com/api/docs/guides/live-delegation.md
 // 料金(公式のモデルのページ): 映像つきで 1分 $0.07
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View, TextInput, Pressable, ScrollView } from "react-native";
+import { StyleSheet, Text, View, TextInput, Pressable, ScrollView, Switch } from "react-native";
 import { WebView } from "react-native-webview";
 import { useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import { File, Directory } from "expo-file-system";
@@ -16,6 +16,9 @@ import { loadApiKey, maskKey } from "./apiKeyStore";
 import { FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, OPENAI_VOICE } from "./liveConfig";
 import { gptLivePage } from "./gptLivePage";
 import { ASK_TARGET_TEXT, buildThesisInstruction } from "../thesis/thesisConfig";
+import { LiveAssist, resolveTarget, judgeFrame } from "../thesis/liveAssist";
+import { LOCATOR_MODELS } from "../thesis/locator";
+import { slantFromJpegBase64, SLANT_WIDTH } from "../thesis/slantLines";
 import { createRunDir, uploadRun, loadPcSettings } from "../upload/pcUpload";
 import PcUploadBox from "../upload/PcUploadBox";
 
@@ -30,14 +33,21 @@ const MARKS = ["棚に着いた", "商品を取った", "打ち切り"];
 // 裏方のモデルは付けない(X と同じ「Live だけ」の条件にするため)
 const NO_BACKEND = "裏で調べる仕組みはありません。商品一覧と今の映像だけで、あなたがすぐに答えてください。「調べます」「お待ちください」とは言わないでください。";
 
-const page = gptLivePage({ frameWidth: FRAME_WIDTH, frameQuality: FRAME_JPEG_QUALITY, frameIntervalMs: FRAME_INTERVAL_MS });
+// 進め方(12/22 夕方 レオ): 今までの X と同じもの / アプリの判断(位置・近さ・到着・斜め)も渡すもの / 位置推定の材料を撮るだけ
+const MODES = { X: "Live に任せる(X)", ASSIST: "アプリの判断も渡す", REC: "記録だけ(無料)" };
+const ASSIST_RULES = `アプリからの知らせ:
+- 「[システム]」で始まる文は、利用者の言葉ではなく、アプリの位置推定からの知らせです。読み上げずに、内容に沿って自分の言葉で短く案内してください。
+- 棚の位置・近さ・到着・カートの斜めは、映像からの自分の判断より、知らせの方を優先してください。
+- ただし知らせは2秒ほど前の写真から決めています。今の映像ではっきり違うときは、映像に合わせてください。`;
+const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
+const JUDGE_STALE_MS = 4000;
 
 function stamp(d) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-export default function GptLiveScreen({ onStopped }) {
+export default function GptLiveScreen({ onStopped, onVibrate }) {
   const [apiKey, setApiKey] = useState(null);
   const [subjectId, setSubjectId] = useState("");
   const [running, setRunning] = useState(false);
@@ -45,10 +55,18 @@ export default function GptLiveScreen({ onStopped }) {
   const [lines, setLines] = useState([]);
   const [elapsed, setElapsed] = useState(0);
   const [seconds, setSeconds] = useState(0);
+  const [mode, setMode] = useState("ASSIST");
+  const [nearRows, setNearRows] = useState(3); // Y の既定と同じ
+  const [arriveBox, setArriveBox] = useState(0.3); // Y の既定と同じ
+  const [useVib, setUseVib] = useState(false);
+  const [judgeModel, setJudgeModel] = useState(LOCATOR_MODELS[0].id);
+  const [targetName, setTargetName] = useState("");
+  const [html, setHtml] = useState("");
   const [camPerm, requestCamPerm] = useCameraPermissions();
   const [micPerm, requestMicPerm] = useMicrophonePermissions();
   const webRef = useRef(null);
   const pcBoxRef = useRef(null);
+  const startingRef = useRef(false);
   const runRef = useRef(null); // { dir, frames, logFile, log, startAt, line, stopping, finished, eventNo }
 
   useEffect(() => {
@@ -61,6 +79,7 @@ export default function GptLiveScreen({ onStopped }) {
         addLog("stop", "画面を移った");
         saveLog();
         clearInterval(r.clock);
+        setVib(r, null);
         runRef.current = null;
         deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
         onStopped?.();
@@ -97,6 +116,8 @@ export default function GptLiveScreen({ onStopped }) {
       delete r.line[w];
       addLog(w, l.text, l.at);
       pushLine(`${w === "user" ? "あなた" : "GPT-Live"}: ${l.text}`);
+      r.talk.push(`${w === "user" ? "U" : "A"}: ${l.text}`);
+      if (w === "user" && r.assist && !r.finished) findTarget(r);
     }
     saveLog();
   };
@@ -109,18 +130,96 @@ export default function GptLiveScreen({ onStopped }) {
     l.timer = setTimeout(() => { if (runRef.current === r) flushLine(r, who); }, LINE_GAP_MS);
   };
 
+  // --- アプリの判断を渡す(ASSIST) ---
+  const tell = (msgs) => msgs.forEach((m) => sendEvent(`session.${m.type}.append`, m.text));
+
+  // 会話から目的の商品を決める(利用者が話すたびに。同時に1つだけ)
+  const findTarget = async (r) => {
+    if (r.finding) { r.findAgain = true; return; }
+    r.finding = true;
+    try {
+      const t0 = Date.now();
+      const t = await resolveTarget(r.keys.openai, r.talk.slice(-12));
+      if (runRef.current !== r) return;
+      if (t && t.name !== r.assist.target?.name) {
+        r.assist.setTarget(t);
+        setTargetName(`${t.name}(棚${t.shelf} 上から${t.row}段目)`);
+        addLog("target", `${t.name} ${Date.now() - t0}ms`);
+      }
+    } catch (e) {
+      if (runRef.current === r) addLog("error", `目的の商品: ${e?.message}`);
+    } finally {
+      r.finding = false;
+      if (r.findAgain && runRef.current === r) { r.findAgain = false; findTarget(r); }
+    }
+  };
+
+  const setVib = (r, v) => {
+    clearTimeout(r.vibTimer);
+    r.vibTimer = null;
+    if (!v || !onVibrate) return;
+    const until = Date.now() + JUDGE_STALE_MS; // 古い判断で鳴らし続けない
+    const tick = () => {
+      if (runRef.current !== r || Date.now() > until) return;
+      onVibrate(v.dir);
+      r.vibTimer = setTimeout(tick, v.ms);
+    };
+    tick();
+  };
+
+  // 写真を1枚ずつ調べる。前の答えが返るまでは次を送らない
+  const judge = async (r, b64, at) => {
+    if (!r.assist?.target || r.judging || r.stopping) return;
+    r.judging = true;
+    try {
+      const target = r.assist.target;
+      const j = await judgeFrame(r.judgeModel, r.keys, target, b64);
+      if (runRef.current !== r || r.stopping || r.assist.target !== target) return;
+      const t = ((at - r.startAt) / 1000).toFixed(1);
+      if (!j.ok) { addLog("error", `判断 t=${t} ${j.ms}ms ${j.error}`); return; }
+      addLog("locate", `t=${t} ${j.ms}ms shelf=${j.shelf ?? "-"} rows=${j.rows ?? "-"} box=${JSON.stringify(j.box)} products=${j.products.join("|")}`);
+      if (Date.now() - at > JUDGE_STALE_MS) { addLog("log", "古い判断なので使わない"); return; }
+      tell(r.assist.onFrame(j, Date.now()));
+      if (r.useVib) {
+        const v = r.assist.vibration(j);
+        if (v) addLog("vib", `${v.dir} ${v.ms}ms`);
+        setVib(r, v);
+      }
+    } finally {
+      r.judging = false;
+    }
+  };
+
+  const slant = (r, b64) => {
+    try {
+      const s = slantFromJpegBase64(b64);
+      addLog("slant", `${s.ms}ms k=${s.k === null ? "-" : s.k.toFixed(3)} lines=${s.nLines} sharp=${s.sharp} side=${s.side}`);
+      if (r.assist && r.ready) tell(r.assist.onSlant(s.side, Date.now()));
+    } catch (e) {
+      addLog("error", `斜め: ${e?.message}`);
+    }
+  };
+
   const start = async () => {
-    if (running || runRef.current) return;
+    if (running || runRef.current || startingRef.current) return;
+    startingRef.current = true;
+    try { await startInner(); } finally { startingRef.current = false; }
+  };
+  const startInner = async () => {
     if (!camPerm?.granted && !(await requestCamPerm()).granted) return setStatus("カメラの許可がない");
     if (!micPerm?.granted && !(await requestMicPerm()).granted) return setStatus("マイクの許可がない");
     const startAt = Date.now();
     try {
-      const dir = createRunDir(`gptlive_${subjectId.trim() || "noid"}_${stamp(new Date())}`);
+      const dir = createRunDir(`${{ X: "gptlive", ASSIST: "gptliveA", REC: "record" }[mode]}_${subjectId.trim() || "noid"}_${stamp(new Date())}`);
       const frames = new Directory(dir, "frames");
       frames.create();
       const logFile = new File(dir, "log.tsv");
       logFile.create({ overwrite: true });
-      runRef.current = { dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0 };
+      runRef.current = {
+        dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0, talk: [], ready: false, mode, useVib, judgeModel,
+        keys: { openai: apiKey, gemini: await loadApiKey("gemini") },
+        assist: mode === "ASSIST" ? new LiveAssist({ nearRows, arriveBox }) : null,
+      };
     } catch (e) {
       setStatus(`記録の準備に失敗: ${e?.message}`);
       return;
@@ -129,7 +228,12 @@ export default function GptLiveScreen({ onStopped }) {
     setLines([]);
     setElapsed(0);
     setSeconds(0);
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=X`);
+    setTargetName("");
+    setHtml(gptLivePage({
+      frameWidth: FRAME_WIDTH, frameQuality: FRAME_JPEG_QUALITY, frameIntervalMs: FRAME_INTERVAL_MS,
+      slantWidth: SLANT_WIDTH, connect: mode !== "REC", flowMs: mode === "REC" ? FLOW_MS : 0,
+    }));
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} judge=${judgeModel}` : ""}`);
     r.clock = setInterval(() => {
       setElapsed(Math.floor((Date.now() - startAt) / 1000));
       if (Date.now() - startAt > MAX_RUN_MS) stop("10分たったので自動で停止");
@@ -150,7 +254,7 @@ export default function GptLiveScreen({ onStopped }) {
         body: JSON.stringify({
           session: {
             model: GPT_LIVE_MODEL,
-            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}`,
+            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}${r.assist ? `\n\n${ASSIST_RULES}` : ""}`,
             audio: { output: { voice: OPENAI_VOICE } },
           },
           transport: { type: "webrtc", sdp },
@@ -177,6 +281,7 @@ export default function GptLiveScreen({ onStopped }) {
       case "session.started":
         setStatus("接続済み");
         addLog("log", "接続完了");
+        if (runRef.current) runRef.current.ready = true;
         sendEvent("session.instructions.append", ASK_TARGET_TEXT);
         break;
       case "session.input_transcript.delta":
@@ -212,14 +317,22 @@ export default function GptLiveScreen({ onStopped }) {
     try { m = JSON.parse(e.nativeEvent.data); } catch (_) { return; }
     if (m.type === "offer") createSession(m.sdp);
     else if (m.type === "event") onEvent(m.event);
-    else if (m.type === "log") addLog("log", m.text);
+    else if (m.type === "log") {
+      addLog("log", m.text);
+      if (r.mode === "REC") setStatus("記録中");
+    }
     else if (m.type === "error") {
       addLog("error", m.text);
       pushLine(`エラー: ${m.text}`);
     } else if (m.type === "frame") {
       const t = ((Date.now() - r.startAt) / 1000).toFixed(1).padStart(6, "0");
       try { new File(r.frames, `t${t}.jpg`).write(m.b64, { encoding: "base64" }); } catch (_) {}
-    } else if (m.type === "closed") finish(r.stopping || m.reason);
+      judge(r, m.b64, m.at || Date.now());
+    } else if (m.type === "flow") {
+      // 撮った時刻(ミリ秒)をファイル名にする。f<ミリ秒>.jpg
+      try { new File(r.frames, `f${String((m.at || Date.now()) - r.startAt).padStart(6, "0")}.jpg`).write(m.b64, { encoding: "base64" }); } catch (_) {}
+    } else if (m.type === "slant") slant(r, m.b64);
+    else if (m.type === "closed") finish(r.stopping || m.reason);
   };
 
   const stop = (reason) => {
@@ -237,6 +350,7 @@ export default function GptLiveScreen({ onStopped }) {
     if (!r || r.finished) return;
     r.finished = true;
     clearInterval(r.clock);
+    setVib(r, null);
     flushLine(r);
     addLog("stop", reason);
     saveLog();
@@ -257,9 +371,36 @@ export default function GptLiveScreen({ onStopped }) {
     saveLog();
   };
 
+  const choice = (key, label, on, onPress) => (
+    <Pressable key={key} style={[styles.choice, on && styles.choiceOn]} onPress={onPress} disabled={running}>
+      <Text style={styles.markText}>{label}</Text>
+    </Pressable>
+  );
+
   return (
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-      <Text style={styles.model}>{GPT_LIVE_MODEL}(条件は X と同じ: DB を渡すだけ)　映像つきで1分 約$0.07</Text>
+      <Text style={styles.model}>{GPT_LIVE_MODEL}　映像つきで1分 約$0.07(「アプリの判断も渡す」は写真の判断の料金も別にかかる)</Text>
+      <View style={styles.wrap}>
+        {Object.entries(MODES).map(([id, label]) => choice(id, label, mode === id, () => setMode(id)))}
+      </View>
+      {mode === "REC" && <Text style={styles.label}>Live にはつながず、棚の前を通る映像を細かく撮る(1秒に5枚)。位置推定を作って測るための材料</Text>}
+      {mode === "ASSIST" && (
+        <>
+          <Text style={styles.label}>近さの線引き(映っている段がこれより多ければ「まだ遠い」)</Text>
+          <View style={styles.wrap}>
+            {[0, 2, 3, 4, 5].map((k) => choice(k, k ? `${k}段` : "オフ", nearRows === k, () => setNearRows(k)))}
+          </View>
+          <Text style={styles.label}>到着の枠(目的の商品が画面のこの割合以上で「到着」)</Text>
+          <View style={styles.wrap}>
+            {[0, 0.3, 0.4, 0.5, 0.6].map((k) => choice(k, k ? `${Math.round(k * 10)}割` : "オフ", arriveBox === k, () => setArriveBox(k)))}
+          </View>
+          <View style={styles.row}>
+            <Text style={[styles.label, { flex: 1 }]}>振動もつける(試し)</Text>
+            <Switch value={useVib} onValueChange={setUseVib} disabled={running} />
+          </View>
+          {targetName ? <Text style={styles.info}>目的: {targetName}</Text> : null}
+        </>
+      )}
       <View style={styles.cameraBox}>
         {running && (
           <WebView
@@ -267,7 +408,7 @@ export default function GptLiveScreen({ onStopped }) {
             style={styles.camera}
             originWhitelist={["*"]}
             // https の住所にしないと、Web 画面でカメラとマイクが使えない
-            source={{ html: page, baseUrl: "https://localhost/" }}
+            source={{ html, baseUrl: "https://localhost/" }}
             onMessage={onMessage}
             onError={(e) => stop(`Web 画面のエラー: ${e.nativeEvent.description}`)}
             onContentProcessDidTerminate={() => finish("Web 画面が落ちた")}
@@ -309,6 +450,14 @@ export default function GptLiveScreen({ onStopped }) {
       <Text style={styles.info}>
         API キー: {maskKey(apiKey)}{apiKey ? "(ChatGPT と同じもの)" : "。「修論本審査版」の ChatGPT で保存すると使える"}
       </Text>
+      {mode === "ASSIST" && (
+        <>
+          <Text style={styles.label}>写真の判断に使うモデル</Text>
+          <View style={styles.wrap}>
+            {LOCATOR_MODELS.map((m) => choice(m.id, m.label, judgeModel === m.id, () => setJudgeModel(m.id)))}
+          </View>
+        </>
+      )}
       <PcUploadBox ref={pcBoxRef} disabled={running} />
     </ScrollView>
   );
@@ -329,6 +478,9 @@ const styles = StyleSheet.create({
   stopBtn: { backgroundColor: "#e94560" },
   disabled: { opacity: 0.4 },
   bigBtnText: { color: "#fff", fontSize: 22, fontWeight: "bold" },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginVertical: 6 },
+  choice: { backgroundColor: "#16213e", paddingVertical: 10, paddingHorizontal: 10, borderRadius: 8 },
+  choiceOn: { backgroundColor: "#0f3460", borderWidth: 2, borderColor: "#4ecca3" },
   markRow: { flexDirection: "row", gap: 6, marginBottom: 8 },
   markBtn: { flex: 1, backgroundColor: "#0f3460", paddingVertical: 14, borderRadius: 8, alignItems: "center" },
   markText: { color: "#fff", fontSize: 14, fontWeight: "bold" },

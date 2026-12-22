@@ -788,7 +788,7 @@ export default function App() {
         </View>
       ) : screen === "gptlive" ? (
         <View style={styles.liveWrap}>
-          <GptLiveScreen onStopped={restoreSpeechAudioCategory} />
+          <GptLiveScreen onStopped={restoreSpeechAudioCategory} onVibrate={(pattern) => vibratePattern(pattern, 1.0)} />
         </View>
       ) : screen === "live" || screen === "thesis" ? (
         <View style={styles.liveWrap}>
