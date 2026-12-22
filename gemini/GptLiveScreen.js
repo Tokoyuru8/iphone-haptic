@@ -41,6 +41,8 @@ const NO_BACKEND = "裏で調べる仕組みはありません。商品一覧と
 
 // 進め方(12/22 夕方 レオ): 今までの X と同じもの / アプリの判断(位置・近さ・到着・斜め)も渡すもの / 位置推定の材料を撮るだけ
 const MODES = { X: "Live に任せる(X)", ASSIST: "アプリの判断も渡す(Y)", REC: "記録だけ(無料)" };
+// X・Y 共通。12/22 20:03 に「黄色い箱です」と言われて伝わらなかったため
+const NO_COLOR = "利用者は目が見えません。「黄色い箱」のような色や見た目の説明は伝わらないので使わず、手を動かす向き(上・下・左・右・前)で案内してください。";
 const ASSIST_RULES = `アプリからの知らせ:
 - 「[システム]」で始まる文は、利用者の言葉ではなく、アプリの位置推定からの知らせです。読み上げずに、内容に沿って自分の言葉で短く案内してください。
 - 棚の位置・近さ・到着・カートの斜めは、映像からの自分の判断より、知らせの方を優先してください。
@@ -49,8 +51,10 @@ const ASSIST_RULES = `アプリからの知らせ:
 const PICK_RULE = `
 - 手に取った商品が目的の商品かどうかは、アプリが確かめて知らせます。知らせが来るまで「合っています」「それです」と言い切らず、「確かめています」と伝えてください。`;
 // 位置推定を案内に使うときだけ足す決まり
+// 3行目: 12/22 20:03 の X は自分の目で止められたのに、Y は知らせを優先して2回とも棚4まで行きすぎたため
 const POS_RULE = `
-- 「目的の商品は、前の方です」などの知らせは、カートの動きを足して今の位置に直したものです。伝えるのは方向だけにして、「あと何メートル」「何センチ」のような長さは言わないでください。止まる知らせが来たら、ほかの話をやめて、すぐに「止まってください」と伝えてください。`;
+- 「目的の商品は、前の方です」などの知らせは、カートの動きを足して今の位置に直したものです。伝えるのは方向だけにして、「あと何メートル」「何センチ」のような長さは言わないでください。止まる知らせが来たら、ほかの話をやめて、すぐに「止まってください」と伝えてください。
+- 止まることだけは、あなたの目も使ってください。目的の商品か、そのすぐ近くの商品が映像にはっきり映ったら、知らせを待たずに、すぐ「止まってください」と伝えてください。知らせと映像のどちらか早い方で止めます。`;
 const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
 const JUDGE_STALE_MS = 4000;
 const MOTION_MS = 200; // 映像の動きを測る間隔
@@ -344,7 +348,7 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
         body: JSON.stringify({
           session: {
             model: GPT_LIVE_MODEL,
-            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}${r.assist && !r.silent ? `\n\n${ASSIST_RULES}${usePos ? POS_RULE : ""}${r.useLook ? PICK_RULE : ""}` : ""}`,
+            instructions: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}\n${NO_COLOR}${r.assist && !r.silent ? `\n\n${ASSIST_RULES}${usePos ? POS_RULE : ""}${r.useLook ? PICK_RULE : ""}` : ""}`,
             audio: { output: { voice: OPENAI_VOICE } },
           },
           transport: { type: "webrtc", sdp },
