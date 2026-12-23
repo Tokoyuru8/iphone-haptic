@@ -279,6 +279,8 @@ export default function GptLiveScreen({ onStopped, onVibrate }) {
       tell(r.assist.onFrame(j, Date.now()));
       const ph = r.assist.onPhone({ ...j, at }, Date.now());
       if (ph.length) { addLog("phone", `t=${t} ${r.assist.phone.dir}`); tell(ph); } // X では記録だけ(silent)
+      const re = r.assist.onReach({ ...j, at }, Date.now());
+      if (re.length) { addLog("reach", `t=${t} ${r.assist.reach.state} rows=${j.rows}`); tell(re); } // X では記録だけ(silent)
       if (r.useVib) {
         const v = r.assist.vibration(j);
         if (v) addLog("vib", `${v.dir} ${v.ms}ms`);

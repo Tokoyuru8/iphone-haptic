@@ -115,6 +115,10 @@ const POS_KEEP_MS = 6000; // 位置が少しのあいだ不確かになっても
 // (1秒の合計が画面の幅の 0.15 倍。同じ日の3回で、手がカメラの前を通る写真と一致。カートに付けたままの8本ではほぼ出ない)
 const OFF_DY = 0.15;
 const PHONE_REPEAT_MS = 5000;
+// 手を出してよい近さ(12/23 レオ)。スマホを外したあと、映っている棚の段がこれ以下なら届くとみなす
+// 12/9 の写真: 20〜30cm で1〜2段、50cm で3段、1m で4〜5段。カートで着いたかどうか(nearRows=3)とは別に見る
+const REACH_ROWS = 2;
+const REACH_REPEAT_MS = 6000;
 const PHONE_X = 0.4; // 写真の真ん中から、写真の幅のこれだけ離れていたら左右を言う
 // 返り値 "左上" "右" など。決められなければ ""
 export function phoneDir(items, target) {
@@ -149,6 +153,7 @@ export class LiveAssist {
     this.near = false;
     this.arrived = false;
     this.pick = { last: "", saidAt: 0, done: false };
+    this.reach = { state: "", last: "", saidAt: 0 };
     this.phone = { off: 0, dys: [], found: false, miss: "", dir: "", saidAt: 0 };
     this.pos = { x: t ? targetX(t) : 0, rem: null, at: false, key: "", dir: "", saidAt: 0, okAt: 0, rough: false };
   }
@@ -239,6 +244,26 @@ export class LiveAssist {
     return [{ type: "instructions", text: `${NOTE}目的の商品は、まだカメラに映っていません。商品の並びからすると、映っている所より${dir}にあります。スマホを${dir.length > 1 ? `${dir[0]}と${dir[1]}` : dir}に動かしてもらうよう、短く伝えてください。` }];
   }
 
+  // スマホを外したあと、目的の商品が映っているあいだ、手が届く近さかを見続ける(12/23)
+  // 遠い: 手を出す前なら1回で、「届く」と知らせたあとは2回続けて遠いときだけ知らせる(手で隠れて段を数えまちがえることがあるため)
+  onReach(r, now) {
+    const h = this.reach;
+    if (!this.target || !this.nearRows || !r.ok || !this.phone.off || !(r.at >= this.phone.off) || !r.box || r.rows === null) return [];
+    const cur = r.rows <= REACH_ROWS ? "near" : "far";
+    const again = cur === h.last;
+    h.last = cur;
+    if (cur === "near") {
+      if (h.state === "near") return [];
+      h.state = "near";
+      h.saidAt = now;
+      return [{ type: "instructions", text: `${NOTE}目的の商品が映っていて、手が届く近さです。まだ棚に触れていなければ、空いている手をゆっくり前に出して、棚に触れてもらうよう、短く伝えてください。` }];
+    }
+    if ((h.state === "near" && !again) || (h.state === "far" && now - h.saidAt < REACH_REPEAT_MS)) return [];
+    h.state = "far";
+    h.saidAt = now;
+    return [{ type: "instructions", text: `${NOTE}目的の商品は映っていますが、棚がまだ遠くて手が届きません。もう棚に触れているのでなければ、手を伸ばす案内はしないで、半歩、棚に近づくよう短く伝えてください。` }];
+  }
+
   onFrame(r, now) {
     const t = this.target;
     const out = [];
@@ -250,10 +275,14 @@ export class LiveAssist {
       if (this.cand.n >= 2 && !live) this.shelf = r.shelf; // 位置推定が使えているときは、そちらの棚を使う
     }
     const size = r.box ? Math.max(Math.abs(r.box[2] - r.box[0]), Math.abs(r.box[3] - r.box[1])) : null;
-    if (this.arriveBox && size !== null && size >= this.arriveBox) {
+    // 12/23: 12/22 の Y は2回とも、3段見えている(約50cm)のに、袋の横幅が3割を超えて「到着」になった。手が届く近さのときだけにする
+    // 旧: if (this.arriveBox && size !== null && size >= this.arriveBox) {
+    const tooFar = this.nearRows && r.rows !== null && r.rows > REACH_ROWS;
+    if (this.arriveBox && size !== null && size >= this.arriveBox && !tooFar) {
       this.arrived = true;
+      this.reach = { state: "near", last: "near", saidAt: now }; // 到着の知らせに「棚に触れて」が入っている
       this.near = true;
-      out.push({ type: "instructions", text: `${NOTE}到着しました。目的の商品が、カメラの${boxWhere(r.box)}に大きく映っています。スマホはそのまま持っていてもらい、空いている手を伸ばして取るところを案内してください。` });
+      out.push({ type: "instructions", text: `${NOTE}到着しました。目的の商品が、カメラの${boxWhere(r.box)}に大きく映っています。スマホはそのまま持っていてもらい、まだ棚に触れていなければ、空いている手をゆっくり前に出して棚に触れてもらってから、取るところを案内してください。` });
       return out;
     }
     if (this.shelf === null) return out;
@@ -275,7 +304,7 @@ export class LiveAssist {
       }
     } else if (!this.nearRows || r.rows !== null) {
       this.near = true;
-      out.push({ type: "instructions", text: `${NOTE}目的の棚の前に、手が届く近さで着きました。止まってもらい、スマホを手に持って棚に向けてもらってください。目的の商品が映るまではスマホを動かす向き、映ったら空いている手の動きを案内してください。` });
+      out.push({ type: "instructions", text: `${NOTE}目的の棚の前に着きました。止まってもらい、スマホを手に持って棚に向けてもらってください。目的の商品が映るまではスマホを動かす向き、映ったら空いている手の動きを案内してください。` });
     }
     return out;
   }
