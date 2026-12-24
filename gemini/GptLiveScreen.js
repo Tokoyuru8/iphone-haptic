@@ -70,6 +70,7 @@ const FLOW_MS = 200; // 映像の流れ用の小さい写真(1秒に5枚)
 const JUDGE_STALE_MS = 4000;
 // 斜めを声で言うのは、はっきり斜めのときだけ(12/22 レオ「言いすぎてもめんどいから大体真っ直ぐならいい」)。0.35 は 12/9 にレオが「斜め」とした所で約17度。検知と画面の表示は 0.2(約10度)のまま
 const SLANT_SAY_K = 0.35;
+const HALT_MS = 400; // 「止まって」の振動をくり返す間隔
 const MOTION_MS = 200; // 映像の動きを測る間隔
 // 「記録だけ」の印。スマホの真ん中が棚の真ん中に来た瞬間に押す(位置の正解になる)
 const REC_MARKS = [1, 2, 3, 4, 7, 6, 5].map((n) => `棚${n}の真ん中`).concat(["止まった", "動き出した"]);
@@ -99,6 +100,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
   const [nearRows, setNearRows] = useState(3); // Y の既定と同じ
   const [arriveBox, setArriveBox] = useState(0.3); // Y の既定と同じ
   const [useVib, setUseVib] = useState(false);
+  const [stopVib, setStopVib] = useState(true); // 「止まって」を振動でも伝える(12/24 レオ)
   const [useLook, setUseLook] = useState(false); // 見た目をネットで調べて照合する。料金がかかるので基本オフ(12/22 レオ)
   const [judgeModel, setJudgeModel] = useState(LOCATOR_MODELS[0].id);
   const [targetName, setTargetName] = useState("");
@@ -124,7 +126,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
         addLog("stop", "画面を移った");
         saveLog();
         clearInterval(r.clock);
-        setVib(r, null);
+        setVib(r, null); clearInterval(r.haltTimer);
         runRef.current = null;
         deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
         onStopped?.();
@@ -241,7 +243,24 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
       const out = r.assist.onPosition(p, Date.now());
       if (out.length) addLog("guide", `t=${t.toFixed(1)} x=${Math.round(p.x)} 残り=${Math.round(r.assist.pos.rem)} sd=${Math.round(p.sd)}`);
       tell(out);
+      if (r.stopVib) haltVib(r, r.assist.stopBuzz(Date.now()));
     }
+  };
+
+  // 「止まって」の振動。位置が届くたび(約0.4秒ごと)に呼ばれ、鳴らすあいだだけくり返す
+  const haltVib = (r, on) => {
+    if (on === !!r.haltTimer) return;
+    addLog("halt", on ? `on 残り=${Math.round(r.assist.pos.rem)} 速さ=${Math.round(r.assist.pos.v)}` : "off");
+    clearInterval(r.haltTimer);
+    r.haltTimer = null;
+    if (!on || !onVibrate) return;
+    const until = Date.now() + 3500; // 位置が届かなくなっても鳴り続けない
+    const tick = () => {
+      if (runRef.current !== r || r.stopping || Date.now() > until) { clearInterval(r.haltTimer); return; }
+      onVibrate("HALT");
+    };
+    r.haltTimer = setInterval(tick, HALT_MS);
+    tick();
   };
 
   const setVib = (r, v) => {
@@ -324,7 +343,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
       const logFile = new File(dir, "log.tsv");
       logFile.create({ overwrite: true });
       runRef.current = {
-        dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0, talk: [], ready: false, tracker: front || (mode === "X" && !mapX) ? null : new PositionTracker(), mode, useVib: useVib && mode === "ASSIST", useLook: useLook && mode === "ASSIST",
+        dir, frames, logFile, log: [], startAt, line: {}, eventNo: 0, talk: [], ready: false, tracker: front || (mode === "X" && !mapX) ? null : new PositionTracker(), mode, useVib: useVib && mode === "ASSIST", stopVib: stopVib && mode === "ASSIST", useLook: useLook && mode === "ASSIST",
         silent: mode === "X", // 判断を Live に渡さない
         judgeModel, heading: null,
         keys: { openai: apiKey, gemini: await loadApiKey("gemini") },
@@ -345,7 +364,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
       frameWidth: FRAME_WIDTH, frameQuality: FRAME_JPEG_QUALITY, frameIntervalMs: FRAME_INTERVAL_MS,
       slantWidth: SLANT_WIDTH, slantMs: mode === "ASSIST" || (mode === "X" && mapX) ? 2500 : 5000, connect: mode !== "REC", flowMs: mode === "REC" ? FLOW_MS : 0, motionMs: front || (mode === "X" && !mapX) ? 0 : MOTION_MS,
     }));
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} look=${useLook} pos=${usePos} judge=${judgeModel}` : mode === "X" ? ` rule=premise+talk map=${mapX} judge=${mapX ? judgeModel : "-"}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} stopvib=${stopVib} look=${useLook} pos=${usePos} judge=${judgeModel}` : mode === "X" ? ` rule=premise+talk map=${mapX} judge=${mapX ? judgeModel : "-"}` : ""}`);
     r.clock = setInterval(() => {
       setElapsed(Math.floor((Date.now() - startAt) / 1000));
       if (Date.now() - startAt > MAX_RUN_MS) stop("10分たったので自動で停止");
@@ -471,7 +490,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
     if (!r || r.finished) return;
     r.finished = true;
     clearInterval(r.clock);
-    setVib(r, null);
+    setVib(r, null); clearInterval(r.haltTimer);
     flushLine(r);
     addLog("stop", reason);
     saveLog();
@@ -517,7 +536,14 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
             {[0, 0.3, 0.4, 0.5, 0.6].map((k) => choice(k, k ? `${Math.round(k * 10)}割` : "オフ", arriveBox === k, () => setArriveBox(k)))}
           </View>
           <View style={styles.row}>
-            <Text style={[styles.label, { flex: 1 }]}>振動もつける(試し)</Text>
+            <Text style={[styles.label, { flex: 1 }]}>「止まって」を振動でも伝える(カートが止まるまで続く)</Text>
+            <Switch value={stopVib} onValueChange={setStopVib} disabled={running} />
+          </View>
+          <Pressable style={styles.choice} onPress={() => { addLog("vibtest", "HALT"); onVibrate?.("HALT"); }}>
+            <Text style={styles.markText}>振動を試す(案内中に押して、持ち手で感じるか確かめる)</Text>
+          </Pressable>
+          <View style={styles.row}>
+            <Text style={[styles.label, { flex: 1 }]}>商品に近づくほど細かく振動する(試し。2〜3秒遅れる)</Text>
             <Switch value={useVib} onValueChange={setUseVib} disabled={running} />
           </View>
           <View style={styles.row}>

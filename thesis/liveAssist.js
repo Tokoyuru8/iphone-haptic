@@ -105,6 +105,13 @@ const LEAD_MAX = 600;
 const AT_MM = 300; // 目的の商品の前とみなす
 const LEFT_MM = 500; // 着いたあと、これだけ離れたら言い直す
 const CLOSE_MM = 800; // 「あと少し」
+// 「止まって」の振動(12/24 レオ)。声の知らせ(AT_MM + 速さ×1.2秒 で送る)は、声が出て聞こえるまでに時間がかかる。
+// 振動はすぐ伝わるので、感じてから止まるまで(STOP_S)に進む分だけ手前で始め、カートが止まるまで続ける
+const STOP_MM = 100;
+const STOP_S = 0.8;
+const STOP_MOVE = 150; // 目的の商品へ、これより速く(mm/秒)近づいているときだけ始める
+const STOP_STILL = 60; // これより遅ければ止まったとみなす
+const STOP_MAX_MS = 3000;
 const POS_GAP_MS = 3000;
 const POS_KEEP_MS = 6000; // 位置が少しのあいだ不確かになっても、前のやり方の知らせを混ぜない(8本の試しで矛盾が出たため)
 // 12/22 夜 レオ「何mとかいらない、方向だけでいい」→ 長さは言わない
@@ -155,6 +162,7 @@ export class LiveAssist {
     this.pick = { last: "", saidAt: 0, done: false };
     this.reach = { state: "", last: "", saidAt: 0 };
     this.phone = { off: 0, dys: [], found: false, miss: "", dir: "", saidAt: 0 };
+    this.halt = { on: false, done: false, at: 0 };
     this.pos = { x: t ? targetX(t) : 0, rem: null, at: false, key: "", dir: "", saidAt: 0, okAt: 0, rough: false };
   }
 
@@ -181,6 +189,7 @@ export class LiveAssist {
     s.hist = [...(s.hist || []), { now, x: p.x }].filter((h) => now - h.now <= 1500);
     const dt = (now - s.hist[0].now) / 1000;
     const v = dt >= 0.6 ? (p.x - s.hist[0].x) / dt : 0;
+    s.v = v;
     const lead = rem > 0 ? Math.min(LEAD_MAX, Math.max(0, v) * SAY_S) : 0;
     if (s.at && (d <= LEFT_MM || (rem > 0 && v > 50))) return [];
     if (d <= AT_MM + lead) {
@@ -201,6 +210,24 @@ export class LiveAssist {
     const go = dir === "前" ? "前へ進んで" : "後ろに下がって";
     if (d <= CLOSE_MM) return [{ type: "instructions", text: `${NOTE}${passed && rem < 0 ? "目的の商品の前から離れました。" : ""}目的の商品は、すぐ${dir}です。ゆっくり${go}もらってください。` }];
     return [{ type: turned ? "instructions" : "thinking", text: `${NOTE}目的の商品は、${dir}の方です。${go}もらってください。` }];
+  }
+
+  // 「止まって」の振動を今鳴らすか。onPosition のすぐあとに呼ぶ(位置がはっきりしているときだけ rem が入っている)
+  stopBuzz(now) {
+    const h = this.halt;
+    const { rem, v = 0 } = this.pos;
+    if (rem === null) { h.on = false; return false; }
+    const d = Math.abs(rem);
+    const toward = rem > 0 ? v : -v;
+    if (h.on) {
+      if (Math.abs(v) < STOP_STILL || now - h.at > STOP_MAX_MS) { h.on = false; h.done = true; }
+    } else if (h.done) {
+      if (d > LEFT_MM) h.done = false; // 離れたら、次に近づいたときにまた鳴らす
+    } else if (toward > STOP_MOVE && d <= STOP_MM + toward * STOP_S) {
+      h.on = true;
+      h.at = now;
+    }
+    return h.on;
   }
 
   // 取った商品の照合(thesis/productLook.js の checkPick の結果)。2回続けて同じ答えなら知らせる

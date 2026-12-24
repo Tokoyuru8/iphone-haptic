@@ -234,6 +234,11 @@ async function vibratePattern(direction, intensity, play = playNoWait) {
       });
       break;
 
+    case "HALT":
+      // 「止まって」(2026-12-24): 音は出さず(マイクに入るため)、いちばん強い振動だけ
+      await play({ Pattern: [{ Event: transient(0, 1.0, 0.5) }, { Event: continuous(0.01, 0.28, 1.0, 0.5) }] });
+      break;
+
     case "GOAL":
       // 到着パターン: goal.wav(0.15s)を3連打 + 振動
       await play({
