@@ -324,10 +324,13 @@ async function experimentTrial(direction, intervalMs) {
 
 // --- メインアプリ ---
 
+// 「その他」にまとめた画面(2026-12-24)。旧の名前: Jetson 誘導 / 修論本審査版 / Gemini Live / 自動で測る
+const OTHER_SCREENS = [["jetson", "中間審査の版"], ["thesis", "旧・12/9の版"], ["live", "旧・Gemini"], ["bench", "自動で測る"]];
+
 export default function App() {
   const [mode, setMode] = useState("test");
   // 2026-12-08: 上の切り替えで「Jetson 誘導」と「Gemini Live」を選ぶ
-  const [screen, setScreen] = useState("jetson");
+  const [screen, setScreen] = useState("gptlive"); // 12/24: 開いたときは「修論の実験」(旧: "jetson")
   // const [serverIp, setServerIp] = useState("192.168.1.85");  // 旧
   // 2026-11-12: 研究室の Jetson の IP を最初から入れておく(ユーザー要望)
   const [serverIp, setServerIp] = useState("172.16.11.197");
@@ -732,6 +735,13 @@ export default function App() {
   }, []);
 
   const isConnected = status === "接続済み";
+  const isOther = OTHER_SCREENS.some(([id]) => id === screen);
+  const tab = (id, label, on, key = id) => (
+    <Pressable key={key} style={[styles.screenBtn, on && styles.modeBtnActive]} onPress={() => { if (!on) setScreen(id); }}>
+      <Text style={[styles.modeBtnText, on && styles.modeBtnTextActive]}>{label}</Text>
+    </Pressable>
+  );
+
   const statusColor =
     status === "接続済み" ? "#4CAF50" : status === "接続中..." ? "#FF9800" : "#F44336";
 
@@ -762,33 +772,25 @@ export default function App() {
         </Pressable>
       </View>}
 
+      {/* 2026-12-24 レオ「タブが多すぎるから整理したい」: 5つ → 3つ。古い版は消さずに「その他」へまとめた(screen の id は前と同じ) */}
       <View style={styles.screenRow}>
-        <Pressable style={[styles.screenBtn, screen === "jetson" && styles.modeBtnActive]} onPress={() => setScreen("jetson")}>
-          <Text style={[styles.modeBtnText, screen === "jetson" && styles.modeBtnTextActive]}>Jetson 誘導</Text>
-        </Pressable>
-        <Pressable style={[styles.screenBtn, screen === "live" && styles.modeBtnActive]} onPress={() => setScreen("live")}>
-          <Text style={[styles.modeBtnText, screen === "live" && styles.modeBtnTextActive]}>Gemini Live</Text>
-        </Pressable>
-        {/* 2026-12-08: 修論本審査版(Live に DB を渡す X / きっかけも送る Z)。Gemini Live のタブは比較の条件なので変えない */}
-        <Pressable style={[styles.screenBtn, screen === "thesis" && styles.modeBtnActive]} onPress={() => setScreen("thesis")}>
-          <Text style={[styles.modeBtnText, screen === "thesis" && styles.modeBtnTextActive]}>修論本審査版</Text>
-        </Pressable>
-        {/* 2026-12-22: OpenAI の新しい Live(gpt-live-1.2)。条件は修論本審査版の X と同じ */}
-        <Pressable style={[styles.screenBtn, screen === "gptlive" && styles.modeBtnActive]} onPress={() => setScreen("gptlive")}>
-          <Text style={[styles.modeBtnText, screen === "gptlive" && styles.modeBtnTextActive]}>GPT-Live</Text>
-        </Pressable>
-        <Pressable style={[styles.screenBtn, screen === "bench" && styles.modeBtnActive]} onPress={() => setScreen("bench")}>
-          <Text style={[styles.modeBtnText, screen === "bench" && styles.modeBtnTextActive]}>自動で測る</Text>
-        </Pressable>
+        {tab("gptlive", "修論の実験", screen === "gptlive")}
+        {tab("front", "正面を試す", screen === "front")}
+        {tab("jetson", "その他", isOther)}
       </View>
+      {isOther && (
+        <View style={[styles.screenRow, { marginTop: 0 }]}>
+          {OTHER_SCREENS.map(([id, label]) => tab(id, label, screen === id, `other-${id}`))}
+        </View>
+      )}
 
       {screen === "bench" ? (
         <View style={styles.liveWrap}>
           <AutoBenchScreen />
         </View>
-      ) : screen === "gptlive" ? (
+      ) : screen === "gptlive" || screen === "front" ? (
         <View style={styles.liveWrap}>
-          <GptLiveScreen onStopped={restoreSpeechAudioCategory} onVibrate={(pattern) => vibratePattern(pattern, 1.0)} />
+          <GptLiveScreen key={screen} front={screen === "front"} onStopped={restoreSpeechAudioCategory} onVibrate={(pattern) => vibratePattern(pattern, 1.0)} />
         </View>
       ) : screen === "live" || screen === "thesis" ? (
         <View style={styles.liveWrap}>

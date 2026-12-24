@@ -81,7 +81,12 @@ function listFiles(dir, prefix = "") {
 export async function uploadRun(runDir, settings, onProgress) {
   const { address, token } = settings;
   if (!address) return { ok: false, sent: 0, failed: 0, error: "PC の住所が未設定" };
-  const files = listFiles(runDir);
+  // 12/24: 中身が空のファイルは PC が 400 を返し、その回がずっと「未送信」に残る。送らずに片付ける
+  const files = listFiles(runDir).filter(({ file }) => {
+    if (file.size !== 0) return true;
+    try { file.delete(); } catch (_) {}
+    return false;
+  });
   let sent = 0;
   let failed = 0;
   let lastError = null;
