@@ -43,7 +43,7 @@ const NO_BACKEND = "裏で調べる仕組みはありません。商品一覧と
 
 // 進め方(12/22 夕方 レオ): 今までの X と同じもの / アプリの判断(位置・近さ・到着・斜め)も渡すもの / 位置推定の材料を撮るだけ
 // 12/24 レオ: 画面の名前だけ、面談のスライドの②③にそろえた。記録の中の呼び方(X / ASSIST)は変えない
-const MODES = { X: "② 会話AIに任せる", ASSIST: "③ 提案", REC: "記録だけ(無料)" };
+const MODES = { X: "② GPT-Live に任せる", ASSIST: "③ 提案", REC: "記録だけ(無料)" };
 // X・Y 共通。12/22 20:03 に「黄色い箱です」と言われて伝わらなかったため
 const NO_COLOR = "利用者は目が見えません。「黄色い箱」のような色や見た目の説明は伝わらないので使わず、手を動かす向き(上・下・左・右・前)で案内してください。";
 // 12/24 から使わない(X は前提と商品 DB だけ。buildPremiseInstruction)。旧:
@@ -500,12 +500,12 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
 
   return (
     <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-      <Text style={styles.model}>{GPT_LIVE_MODEL}　映像つきで1分 約$0.07(「③ 提案」は写真の判断の料金も別にかかる)</Text>
+      <Text style={styles.model}>{GPT_LIVE_MODEL}　映像つきで1分 約$0.07(「③ 提案」はVLM の料金も別にかかる)</Text>
       {front && <Text style={styles.label}>スマホをカートの進む向きに向けて使う。人や物がカメラに入った瞬間に、下のボタンを押す。声が合図になるとは限らないので、必ず目で見ながら進む。映像は OpenAI に送られる(映るのは自分か、了解をもらった人だけ)</Text>}
       <View style={styles.wrap}>
         {!front && Object.entries(MODES).map(([id, label]) => choice(id, label, mode === id, () => setMode(id)))}
       </View>
-      {mode === "REC" && <Text style={styles.label}>Live にはつながず、棚の前を通る映像を細かく撮る(1秒に5枚)。スマホの真ん中が棚の真ん中に来たら、その棚のボタンを押す(位置の正解になる)</Text>}
+      {mode === "REC" && <Text style={styles.label}>GPT-Live にはつながず、棚の前を通る映像を細かく撮る(1秒に5枚)。スマホの真ん中が棚の真ん中に来たら、その棚のボタンを押す(位置の正解になる)</Text>}
       {mode === "ASSIST" && (
         <>
           <Text style={styles.label}>近さの線引き(映っている段がこれより多ければ「まだ遠い」)</Text>
@@ -533,7 +533,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
       )}
       {mode === "X" && (
         <View style={styles.row}>
-          <Text style={[styles.label, { flex: 1 }]}>位置を地図に出す(記録だけ。Live には伝えない。写真の判断の料金が別にかかる)</Text>
+          <Text style={[styles.label, { flex: 1 }]}>位置を地図に出す(記録だけ。GPT-Live には伝えない。VLM の料金が別にかかる)</Text>
           <Switch value={mapX} onValueChange={setMapX} disabled={running} />
         </View>
       )}
@@ -594,7 +594,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
       </Text>
       {mode === "ASSIST" && (
         <>
-          <Text style={styles.label}>写真の判断に使うモデル</Text>
+          <Text style={styles.label}>VLM(写真を読むモデル)</Text>
           <View style={styles.wrap}>
             {LOCATOR_MODELS.map((m) => choice(m.id, m.label, judgeModel === m.id, () => setJudgeModel(m.id)))}
           </View>
