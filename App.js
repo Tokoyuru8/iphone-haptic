@@ -10,6 +10,7 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-spe
 import GeminiLiveScreen from "./gemini/GeminiLiveScreen";
 import GptLiveScreen from "./gemini/GptLiveScreen";
 import AutoBenchScreen from "./bench/AutoBenchScreen";
+import DistanceScreen from "./thesis/DistanceScreen";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -781,6 +782,7 @@ export default function App() {
       <View style={styles.screenRow}>
         {tab("gptlive", "修論の実験", screen === "gptlive")}
         {tab("front", "正面を試す", screen === "front")}
+        {tab("distance", "距離を試す", screen === "distance")}
         {tab("jetson", "その他", isOther)}
       </View>
       {isOther && (
@@ -792,6 +794,10 @@ export default function App() {
       {screen === "bench" ? (
         <View style={styles.liveWrap}>
           <AutoBenchScreen />
+        </View>
+      ) : screen === "distance" ? (
+        <View style={styles.liveWrap}>
+          <DistanceScreen />
         </View>
       ) : screen === "gptlive" || screen === "front" ? (
         <View style={styles.liveWrap}>
