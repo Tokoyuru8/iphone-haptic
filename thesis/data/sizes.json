@@ -1,0 +1,96 @@
+{
+ "note": "商品の幅・奥行き・高さ(mm)。2026-12-27 にネットで調べた値。実物とはまだ比べていない。一覧にない商品は、今までどおり段の数で決める",
+ "sizes": {
+  "Japan Kellogg's All-Bran Fruit Mix 380g": {
+   "label": "オールブラン フルーツミックス(棚2)",
+   "w": 220,
+   "d": 100,
+   "h": 245,
+   "src": "shokuzai-pro.com"
+  },
+  "Mondelez Oreo Vanilla Cream 10 pieces": {
+   "label": "オレオ バニラ(棚3)",
+   "w": 96,
+   "d": 48,
+   "h": 135,
+   "src": "tajimaya-cc.net / netton.kokubu.jp"
+  },
+  "Heinz Japan Tomato Ketchup Pouch Type 400g": {
+   "label": "ハインツ(棚4)",
+   "w": 102,
+   "d": 56,
+   "h": 225,
+   "src": "askul.co.jp"
+  },
+  "P&G Lenor Happiness Yume Fuwatouch White Tea Fragrance 450ml": {
+   "label": "レノア 本体(棚6)",
+   "w": 106,
+   "d": 59,
+   "h": 270,
+   "src": "yodobashi.com"
+  },
+  "Topvalu Wooden Disposable Chopsticks from Afforestation Materials 100 pairs": {
+   "label": "割りばし100膳(棚7)",
+   "w": 140,
+   "d": 50,
+   "h": 205,
+   "src": "aeonstyleonline(楽天)"
+  },
+  "Mondelez Ritz Cheese Sandwich 106g": {
+   "label": "リッツ チーズ(棚3)",
+   "w": 104,
+   "d": 50,
+   "h": 135,
+   "src": "tajimaya-cc.net"
+  },
+  "Ebara Foods Sukiyaki Sauce 500ml": {
+   "label": "エバラ すき焼のたれ(棚4)",
+   "w": 71,
+   "d": 71,
+   "h": 193,
+   "src": "tajimaya-cc.net"
+  },
+  "Scottie Flower 1.5x Single 75m × 8 rolls": {
+   "label": "スコッティ 1.5倍(棚6)",
+   "w": 216,
+   "d": 216,
+   "h": 228,
+   "src": "aeonretail.com"
+  },
+  "Calbee Jagabee Happy Butter 75g": {
+   "label": "じゃがビー しあわせバター(棚3)",
+   "w": 101,
+   "d": 101,
+   "h": 114,
+   "src": "askul.co.jp"
+  },
+  "Aohata 55 Jam Strawberry Jam 150g": {
+   "label": "アヲハタ いちご150g(棚2)",
+   "w": 60,
+   "d": 60,
+   "h": 82,
+   "src": "askul.co.jp"
+  },
+  "Otafuku Okonomiyaki Sauce 500g": {
+   "label": "おたふく お好みソース(棚4)",
+   "w": 82,
+   "d": 56,
+   "h": 198,
+   "src": "lohaco.yahoo.co.jp"
+  },
+  "Kao Humming Flair Savon de Savon Spout Pouch 940ml": {
+   "label": "ハミングフレア 詰替(棚6)",
+   "w": 200,
+   "d": 120,
+   "h": 280,
+   "src": "kao-kirei.com。並び順の表示なし、同じサイトのキュキュットの並び(奥行×幅×高さ)から"
+  },
+  "Kao Kyukyutto Muscat Fragrance Refill 700ml": {
+   "label": "キュキュット 詰替700ml(棚7)",
+   "w": 83,
+   "d": 60,
+   "h": 246,
+   "src": "kao-kirei.com / iyec.itoyokado.co.jp"
+  }
+ }
+}

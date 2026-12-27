@@ -13,6 +13,7 @@ import PcUploadBox from "../upload/PcUploadBox";
 import { judgeFrame } from "./liveAssist";
 import { findByExactName } from "./storeDb";
 import { makeOrigin, motionFrom, summarize, widthDepth } from "./distanceCalc";
+import { SIZES, sizeDistance } from "./sizeDistance";
 
 const TAG = "distance";
 const VLM = "gpt-5.6-terra";
@@ -23,8 +24,8 @@ const TAPES = [30, 50, 70, 100];
 const ITEMS = [
   ["ふわラテ ハーフ(棚1)", "Nestlé Japan Excella Fluffy Latte Half 26 sticks"],
   ["コーンフレーク 砂糖(棚2)", "Topvalu Best Price Corn Flakes Sugar 300g"],
-  ["ハインツ(棚4)", "Heinz Japan Tomato Ketchup Pouch Type 400g"],
-  ["レノア(棚6)", "P&G Lenor Happiness Yume Fuwatouch White Tea Fragrance 450ml"],
+  // 12/27: 寸法を調べてある商品は sizes.json から並べる(旧: ハインツとレノアをここに書いていた)
+  ...Object.entries(SIZES).map(([name, s]) => [s.label, name]),
 ];
 const REASON = {
   initializing: "準備中。カートを棚に沿って、ゆっくり横に動かす",
@@ -159,12 +160,14 @@ export default function DistanceScreen() {
       const key = target && p && (await loadApiKey("openai"));
       if (key) {
         const j = await judgeFrame(VLM, { openai: key }, target, p.b64);
+        // 幅を手で入れたとき = 幅から。調べた寸法があるとき = ③と同じ計算(立っていれば高さから)
         const size = j.ok ? widthDepth(p.fRatio, w, j.box) : null;
+        const auto = j.ok ? sizeDistance(SIZES[item], j.box, { f: p.fRatio, aspect: p.aspect }) : null;
         if (run.current === r) {
-          add("vlm", JSON.stringify({ tape_cm: real, photo: p.t, target: item, width_cm: w || null, ok: j.ok, ms: j.ms, rows: j.rows, box: j.box, size_cm: size, error: j.error }));
+          add("vlm", JSON.stringify({ tape_cm: real, photo: p.t, target: item, width_cm: w || null, ok: j.ok, ms: j.ms, rows: j.rows, box: j.box, size_cm: size, auto, aspect: p.aspect, error: j.error }));
           save(r);
         }
-        setRows((a) => a.map((x) => (x.id === t0 ? { ...x, size, seenRows: j.rows, vlmError: j.ok ? null : j.error } : x)));
+        setRows((a) => a.map((x) => (x.id === t0 ? { ...x, size, auto, seenRows: j.rows, vlmError: j.ok ? null : j.error } : x)));
       }
     } catch (e) {
       add("error", String(e?.message || e));
@@ -217,14 +220,14 @@ export default function DistanceScreen() {
       {rows.map((x) => (
         <Text key={x.id} style={styles.line}>
           実際 {x.real} → 手前 {cm(x.p20)}・1点 {cm(x.ray)}・面 {cm(x.plane)}
-          {x.size !== undefined ? `・大きさ ${cm(x.size)}・段 ${x.seenRows ?? "-"}` : ""}{x.vlmError ? `(VLM: ${x.vlmError})` : ""}
+          {x.size !== undefined ? `・幅から ${cm(x.size)}・③の計算 ${x.auto?.cm != null ? `${cm(x.auto.cm)}(${x.auto.pose})` : x.auto?.why || "-"}・段 ${x.seenRows ?? "-"}` : ""}{x.vlmError ? `(VLM: ${x.vlmError})` : ""}
         </Text>
       ))}
 
       <Text style={styles.label}>商品の大きさとも比べる(選ぶと、記録のときに VLM へ写真を1枚送る)</Text>
       <View style={styles.wrap}>{ITEMS.map(([label, name]) => chip(name, label, item === name, () => setItem(item === name ? null : name)))}</View>
       <View style={styles.wrap}>
-        <Text style={styles.label}>その商品の本当の幅(cm)</Text>
+        <Text style={styles.label}>その商品の本当の幅(cm、入れなくてもよい)</Text>
         <TextInput style={styles.input} value={width} onChangeText={setWidth} keyboardType="decimal-pad" />
       </View>
       <PcUploadBox ref={box} disabled={running} />

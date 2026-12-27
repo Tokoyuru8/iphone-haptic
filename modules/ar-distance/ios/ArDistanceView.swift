@@ -61,7 +61,8 @@ final class ArDistanceView: ExpoView, ARSessionDelegate {
     let small = image.transformed(by: CGAffineTransform(scaleX: k, y: k))
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
       let data = ciContext.jpegRepresentation(of: small, colorSpace: space, options: [:]) else { return [:] }
-    return ["b64": data.base64EncodedString(), "fRatio": fRatio(frame.camera)]
+    return ["b64": data.base64EncodedString(), "fRatio": fRatio(frame.camera),
+      "aspect": Double(image.extent.height / image.extent.width)]
   }
 
   // 焦点の長さ ÷ 縦向きの写真の幅。奥行き = この値 × 物の幅 ÷ 写真の幅に占める割合

@@ -50,3 +50,9 @@ Jetson 側の相手は speech-rec の `iphone_haptic_server.py`（WebSocket）�
 - 開始から約5秒でアプリが Live に「お探しの商品はありますか？」と聞かせる（`thesis/thesisConfig.js` の ASK_TARGET_*）
 - 位置推定のモデルは画面で選ぶ（自動で測る画面と同じ5つ）。12/9 に自動で測る画面で速さを測ってから決める
 - 1回分は `pending/thesisX_…` / `thesisZ_…` に書き、停止したら PC に送る。log.tsv の kind: event_auto / event_manual / select / locate
+
+## 距離を試す（2026-12-24〜）
+- 上のタブ「距離を試す」。中身は `thesis/DistanceScreen.js`、計算は `thesis/distanceCalc.js`、ARKit の部品（Swift）は `modules/ar-distance/`
+- 目的: スマホのカメラから棚までの奥行き・角度・横の動きを ARKit（LiDAR なし）で出し、メジャー・段の数・商品の大きさと比べる。GPT-Live は動かさない。使うかどうかは比べてから決める
+- 記録は `distance_noid_日時/log.tsv`。`mark` の行が、記録ボタンを押した時の2秒間の真ん中の値（cm）。`ar` の行の奥行きは m
+- 商品の大きさからの距離（12/27）: 計算は `thesis/sizeDistance.js`、寸法は `thesis/data/sizes.json`（13商品、ネットの値）。③の「届く・まだ遠い」は、距離が出れば 40cm 以下 = 届く、50cm 以上 = 遠い（仮の値）、出なければ今までの段の数。②は log.tsv の `dist` の行に残すだけで、案内は変えない

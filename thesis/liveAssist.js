@@ -5,6 +5,7 @@ import { NEAR_QUESTION, OPENAI_VISION_URL } from "../bench/visionConfig";
 import { LOCATOR_MODELS } from "./locator";
 import { fixFrom } from "./positionTracker";
 import { targetX } from "./shelfMap";
+import { SIZES, reachOf, sizeDistance } from "./sizeDistance";
 import { PRODUCTS, SHELF_LAYOUT, findByExactName, voteShelf } from "./storeDb";
 
 const NAMES = [...new Set(PRODUCTS.map((p) => p.name))];
@@ -143,8 +144,9 @@ export function phoneDir(items, target) {
 
 // 1試行ぶんの判断。each は [{ type: "instructions" | "thinking", text }] を返す
 export class LiveAssist {
-  constructor({ nearRows, arriveBox, usePos = false }) {
+  constructor({ nearRows, arriveBox, usePos = false, useSize = false }) {
     this.usePos = usePos;
+    this.useSize = useSize; // 商品の写る大きさから出した距離で「届く・まだ遠い」を決める(12/27)
     this.nearRows = nearRows || null;
     this.arriveBox = arriveBox || null;
     this.setTarget(null);
@@ -271,12 +273,26 @@ export class LiveAssist {
     return [{ type: "instructions", text: `${NOTE}目的の商品は、まだカメラに映っていません。商品の並びからすると、映っている所より${dir}にあります。スマホを${dir.length > 1 ? `${dir[0]}と${dir[1]}` : dir}に動かしてもらうよう、短く伝えてください。` }];
   }
 
+  // 写真1枚から "near"(手が届く) / "far" / ""(決められない)。商品の大きさの距離が出ればそれで、出なければ段の数で決める(12/27)
+  // 距離が 40〜50cm の間は、すでに決まっていればそのまま、まだなら段の数を使う
+  // 返り値 { cur, by, cm, pose, why }。③でも②でも計算して記録には残す。使うのは useSize のときだけ
+  judgeReach(r) {
+    const z = sizeDistance(SIZES[this.target?.name], r.box);
+    const byRows = r.rows === null ? "" : r.rows <= REACH_ROWS ? "near" : "far";
+    if (!this.useSize || z.cm === null) return { ...z, cur: byRows, by: "段" };
+    const bySize = reachOf(z.cm);
+    if (bySize) return { ...z, cur: bySize, by: "大きさ" };
+    return this.reach.state ? { ...z, cur: this.reach.state, by: "前のまま" } : { ...z, cur: byRows, by: "段" };
+  }
+
   // スマホを外したあと、目的の商品が映っているあいだ、手が届く近さかを見続ける(12/23)
   // 遠い: 手を出す前なら1回で、「届く」と知らせたあとは2回続けて遠いときだけ知らせる(手で隠れて段を数えまちがえることがあるため)
   onReach(r, now) {
     const h = this.reach;
-    if (!this.target || !this.nearRows || !r.ok || !this.phone.off || !(r.at >= this.phone.off) || !r.box || r.rows === null) return [];
-    const cur = r.rows <= REACH_ROWS ? "near" : "far";
+    if (!this.target || !this.nearRows || !r.ok || !this.phone.off || !(r.at >= this.phone.off) || !r.box) return [];
+    // 旧(12/27 まで): const cur = r.rows <= REACH_ROWS ? "near" : "far";
+    const { cur } = this.judgeReach(r);
+    if (!cur) return [];
     const again = cur === h.last;
     h.last = cur;
     if (cur === "near") {
@@ -304,7 +320,8 @@ export class LiveAssist {
     const size = r.box ? Math.max(Math.abs(r.box[2] - r.box[0]), Math.abs(r.box[3] - r.box[1])) : null;
     // 12/23: 12/22 の Y は2回とも、3段見えている(約50cm)のに、袋の横幅が3割を超えて「到着」になった。手が届く近さのときだけにする
     // 旧: if (this.arriveBox && size !== null && size >= this.arriveBox) {
-    const tooFar = this.nearRows && r.rows !== null && r.rows > REACH_ROWS;
+    // 旧(12/27 まで): const tooFar = this.nearRows && r.rows !== null && r.rows > REACH_ROWS;
+    const tooFar = this.nearRows && this.judgeReach(r).cur === "far";
     if (this.arriveBox && size !== null && size >= this.arriveBox && !tooFar) {
       this.arrived = true;
       this.reach = { state: "near", last: "near", saidAt: now }; // 到着の知らせに「棚に触れて」が入っている
