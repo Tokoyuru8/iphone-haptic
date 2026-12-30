@@ -15,7 +15,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { loadApiKey, maskKey } from "./apiKeyStore";
 import { FRAME_INTERVAL_MS, FRAME_WIDTH, FRAME_JPEG_QUALITY, OPENAI_VOICE } from "./liveConfig";
 import { gptLivePage } from "./gptLivePage";
-import { ASK_TARGET_TEXT, buildThesisInstruction, buildPremiseInstruction, FRONT_INSTRUCTION, FRONT_START_TEXT } from "../thesis/thesisConfig";
+import { ASK_TARGET_TEXT, buildProposalInstruction, buildPremiseInstruction, FRONT_INSTRUCTION, FRONT_START_TEXT } from "../thesis/thesisConfig";
 import { LiveAssist, resolveTarget, judgeFrame } from "../thesis/liveAssist";
 import { lookUp, checkPick } from "../thesis/productLook";
 import { PositionTracker } from "../thesis/positionTracker";
@@ -45,6 +45,7 @@ const NO_BACKEND = "裏で調べる仕組みはありません。商品一覧と
 // 12/24 レオ: 画面の名前だけ、面談のスライドの②③にそろえた。記録の中の呼び方(X / ASSIST)は変えない
 const MODES = { X: "② GPT-Live に任せる", ASSIST: "③ 提案", REC: "記録だけ(無料)" };
 // X・Y 共通。12/22 20:03 に「黄色い箱です」と言われて伝わらなかったため
+// 12/30 から使わない(②③共通の話し方の決まりに入っている)
 const NO_COLOR = "利用者は目が見えません。「黄色い箱」のような色や見た目の説明は伝わらないので使わず、手を動かす向き(上・下・左・右・前)で案内してください。";
 // 12/24 から使わない(X は前提と商品 DB だけ。buildPremiseInstruction)。旧:
 // X だけ(12/22 レオ「X も斜めなら伝える。ただし計算の結果は使わない」): 斜めかどうかは Live の目で決める。言う基準は Y(約17度で1回)にそろえる
@@ -56,7 +57,8 @@ const X_SLANT_RULE = `カートの斜め:
 const ASSIST_RULES = `アプリからの知らせ:
 - 「[システム]」で始まる文は、利用者の言葉ではなく、アプリの位置推定からの知らせです。読み上げずに、内容に沿って自分の言葉で短く案内してください。
 - 棚の位置・近さ・到着・カートの斜めは、映像からの自分の判断より、知らせの方を優先してください。
-- ただし知らせは2秒ほど前の写真から決めています。今の映像ではっきり違うときは、映像に合わせてください。`;
+- ただし知らせは2秒ほど前の写真から決めています。棚の位置と到着だけは、今の映像ではっきり違うときは、映像に合わせてください。
+- カートの斜めと、手が届く近さかどうかは、映像では分かりにくいので、必ず知らせに従ってください。知らせがないのに「まっすぐです」「届きます」と言わないでください。`; // 12/30: 斜めの2回とも、GPT-Live の目は「まっすぐ」だった(12/24)
 // 見た目の照合を使うときだけ足す決まり(12/22 14:55 に 150g を「400グラムです」と言い切ったため)
 const PICK_RULE = `
 - 手に取った商品が目的の商品かどうかは、アプリが確かめて知らせます。知らせが来るまで「合っています」「それです」と言い切らず、「確かめています」と伝えてください。`;
@@ -375,7 +377,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
       frameWidth: FRAME_WIDTH, frameQuality: FRAME_JPEG_QUALITY, frameIntervalMs: FRAME_INTERVAL_MS,
       slantWidth: SLANT_WIDTH, slantMs: mode === "ASSIST" || (mode === "X" && mapX) ? 2500 : 5000, connect: mode !== "REC", flowMs: mode === "REC" ? FLOW_MS : 0, motionMs: front || (mode === "X" && !mapX) ? 0 : MOTION_MS,
     }));
-    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} stopvib=${stopVib} look=${useLook} pos=${usePos} size=true judge=${judgeModel}` : mode === "X" ? ` rule=premise+talk map=${mapX} judge=${mapX ? judgeModel : "-"}` : ""}`);
+    addLog("start", `app=${(process.env.EXPO_PUBLIC_GIT_SHA || "local").slice(0, 7)} subject=${subjectId.trim() || "noid"} provider=GPT-Live model=${GPT_LIVE_MODEL} voice=${OPENAI_VOICE} backend=none variant=thesis stage=${mode}${mode === "ASSIST" ? ` nearRows=${nearRows} arriveBox=${arriveBox} vib=${useVib} stopvib=${stopVib} look=${useLook} pos=${usePos} size=true judge=${judgeModel} rule=premise+talk+ask+assist` : mode === "X" ? ` rule=premise+talk+ask map=${mapX} judge=${mapX ? judgeModel : "-"}` : ""}`);
     r.clock = setInterval(() => {
       setElapsed(Math.floor((Date.now() - startAt) / 1000));
       if (Date.now() - startAt > MAX_RUN_MS) stop("10分たったので自動で停止");
@@ -396,9 +398,9 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
         body: JSON.stringify({
           session: {
             model: GPT_LIVE_MODEL,
-            // 12/24 レオ: X(②)は前提と商品 DB だけ。Y(③)は今までと同じ
+            // 12/24 レオ: X(②)は前提と商品 DB だけ。12/30 レオ: Y(③)は②と同じ文に、知らせの使い方と手に取るまでの順番だけを足す
             // 旧の X: `${buildThesisInstruction("X")}\n\n${NO_BACKEND}\n${NO_COLOR}\n\n${X_SLANT_RULE}`
-            instructions: front ? `${FRONT_INSTRUCTION}\n\n${NO_BACKEND}` : !r.assist || r.silent ? `${buildPremiseInstruction()}\n\n${NO_BACKEND}` : `${buildThesisInstruction("X")}\n\n${NO_BACKEND}\n${NO_COLOR}\n\n${ASSIST_RULES}${usePos ? POS_RULE : ""}${r.useLook ? PICK_RULE : ""}`,
+            instructions: front ? `${FRONT_INSTRUCTION}\n\n${NO_BACKEND}` : !r.assist || r.silent ? `${buildPremiseInstruction()}\n\n${NO_BACKEND}` : `${buildProposalInstruction(`${ASSIST_RULES}${usePos ? POS_RULE : ""}${r.useLook ? PICK_RULE : ""}`)}\n\n${NO_BACKEND}`,
             audio: { output: { voice: OPENAI_VOICE } },
           },
           transport: { type: "webrtc", sdp },
