@@ -10,16 +10,21 @@ import { PRODUCTS, fuzzyScore } from "./storeDb";
 const URL_ = "https://api.openai.com/v1/responses";
 const MODEL = "gpt-5.6-terra";
 const SIMILAR_MIN = 0.4; // 名前の単語の重なり
+const NEXT_MIN = 0.3; // 同じ段のすぐ隣にあるときは、ここまでゆるめて先に入れる(12/30。エバラの隣のトップバリュ すき焼のたれが入っていなかった)
 const SIMILAR_MAX = 4;
 const IMAGES_MAX = 2; // 照合のときに見せるネットの写真の数
 
 // 間違えやすい商品: 同じ棚で名前が似ているもの(味・容量ちがいなど)を、店の DB から選ぶ
 export function similarProducts(target) {
   const best = {};
+  const here = PRODUCTS.filter((p) => p.name === target.name && p.shelf === target.shelf);
   for (const p of PRODUCTS) {
     if (p.shelf !== target.shelf || p.name === target.name) continue;
-    const s = fuzzyScore(p.name, target.name);
-    if (s >= SIMILAR_MIN && s > (best[p.name] || 0)) best[p.name] = s;
+    const next = here.some((q) => q.row === p.row && Math.abs(q.pos - p.pos) === 1);
+    const f = fuzzyScore(p.name, target.name);
+    if (f < (next ? NEXT_MIN : SIMILAR_MIN)) continue;
+    const s = f + (next ? 1 : 0);
+    if (s > (best[p.name] || 0)) best[p.name] = s;
   }
   return Object.entries(best).sort((a, b) => b[1] - a[1]).slice(0, SIMILAR_MAX).map((x) => x[0]);
 }

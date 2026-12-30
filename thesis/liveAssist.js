@@ -96,6 +96,7 @@ const NOTE = "[システム] アプリの位置推定: ";
 const VIB_MS = { far: 1500, mid: 700, near: 300 };
 const NEAR_REPEAT_MS = 6000;
 const SLANT_REPEAT_MS = 15000;
+const SLANT_RETRY_MS = 10000; // 言っても直らないとき、もう1回だけ言うまで(12/30)
 const PICK_REPEAT_MS = 6000;
 // 位置推定を案内に使うときの線引き(12/22 夜 レオ「位置推定の結果を組み込んで」)。今日の8本で、ずれの平均は15cm
 const POS_SD_MAX = 300; // 不確かさ(mm)がこれより大きければ使わず、写真の棚だけで決める(前のやり方)
@@ -150,7 +151,8 @@ export class LiveAssist {
     this.nearRows = nearRows || null;
     this.arriveBox = arriveBox || null;
     this.setTarget(null);
-    this.slant = { prev: "", saidAt: 0 };
+    // prev: 前の結果、said: 直してもらっている向き、n: その向きを続けて言った回数、last: 最後に言った向き、wait: 「まっすぐになった」を伝えるのを待っている
+    this.slant = { prev: "", said: "", n: 0, last: "", saidAt: 0, wait: false };
   }
 
   setTarget(t) {
@@ -161,7 +163,7 @@ export class LiveAssist {
     this.farSaidAt = 0;
     this.near = false;
     this.arrived = false;
-    this.pick = { last: "", saidAt: 0, done: false };
+    this.pick = { last: "", saidAt: 0, done: false, holding: false };
     this.reach = { state: "", last: "", saidAt: 0 };
     this.phone = { off: 0, dys: [], found: false, miss: "", dir: "", saidAt: 0 };
     this.halt = { on: false, done: false, at: 0 };
@@ -236,6 +238,7 @@ export class LiveAssist {
   onPick(r, now) {
     const p = this.pick;
     if (!this.target || p.done) return [];
+    p.holding = !!r.holding; // つかんでいるあいだは、場所の写真をはさまずに続けて見る(GptLiveScreen の judge)
     const cur = r.holding ? r.match : "";
     const again = cur && cur === p.last;
     p.last = cur;
@@ -354,16 +357,33 @@ export class LiveAssist {
   }
 
   // 斜め(thesis/slantLines.js の結果)。2回続けて同じ向きなら知らせる。直す向きの決め方は Y と同じ
+  // side: "LEFT" | "RIGHT"(約17度以上) / "MID"(約10〜17度。まっすぐとは言わない) / "STRAIGHT"(約10度より小さい) / "UNKNOWN"
+  // 12/30 レオ「なおそう」: 目が見えないと、どこで向けるのを止めるか分からない → まっすぐになったら1回伝える。
+  //   直らないときは10秒あけてもう1回だけ言う。直しすぎて逆を向いたときは、15秒を待たない
+  // 旧(12/22〜12/30): 同じ斜めは1回だけ。まっすぐになっても何も言わない。逆向きでも前の知らせから15秒は言わない
   onSlant(side, now) {
+    const h = this.slant;
     const s = side === "LEFT" || side === "RIGHT" ? side : "";
-    const again = s && s === this.slant.prev;
-    this.slant.prev = s;
-    if (side === "STRAIGHT") this.slant.said = ""; // まっすぐに戻ったら、次に斜めになったときまた言う
-    if (!again || this.slant.said === s || this.near || !this.target || now - this.slant.saidAt < SLANT_REPEAT_MS) return [];
+    const again = s && s === h.prev;
+    const ok = side === "STRAIGHT" || (side === "MID" && h.prev === "MID"); // だいたいまっすぐ(MID は2回続いたら)
+    if (ok) { h.said = ""; h.n = 0; } // 次に斜めになったときまた言う
+    h.prev = side === "MID" ? "MID" : s;
+    if (this.near) { h.wait = false; return []; } // 棚の前に着いたあとは、カートの向きの話をしない
+    if (ok && h.wait) {
+      h.wait = false;
+      return [{ type: "instructions", text: `${NOTE}カートが棚に対して${side === "MID" ? "だいたい" : ""}まっすぐになりました。向きはもう直さなくてよいことを、短く伝えてください。` }];
+    }
+    if (!again || !this.target) return [];
+    if (h.said === s) {
+      if (h.n >= 2 || now - h.saidAt < SLANT_RETRY_MS) return [];
+    } else if (h.last === s && now - h.saidAt < SLANT_REPEAT_MS) return [];
     const row = SHELF_LAYOUT[this.shelf]?.side;
     if (!row) return [];
-    this.slant.saidAt = now;
-    this.slant.said = s; // 同じ斜めは1回だけ
+    h.n = h.said === s ? h.n + 1 : 1;
+    h.saidAt = now;
+    h.said = s;
+    h.last = s;
+    h.wait = true;
     const frontNear = row === "A" ? s === "LEFT" : s === "RIGHT";
     const turn = (row === "A") === frontNear ? "左" : "右";
     return [{ type: "instructions", text: `${NOTE}カートが棚に対して斜めです。カートの前を少し${turn}に向けるよう、短く伝えてください。` }];

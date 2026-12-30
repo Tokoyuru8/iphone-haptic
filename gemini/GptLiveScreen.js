@@ -281,7 +281,7 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
     if (!r.assist?.target || r.judging || r.stopping) return;
     // 棚の前に着いたら、場所を見るのと、取った商品を見るのを交互にする
     if (r.useLook && r.assist.near && !r.assist.pick.done) {
-      r.pickTurn = !r.pickTurn;
+      r.pickTurn = r.assist.pick.holding || !r.pickTurn; // つかんでいるあいだは続けて確かめる(12/30。待たずに取り終える人がいるため)
       if (r.pickTurn) return pick(r, b64, at);
     }
     r.judging = true;
@@ -326,7 +326,13 @@ export default function GptLiveScreen({ onStopped, onVibrate, front = false }) {
       addLog("slant", `${s.ms}ms k=${s.k === null ? "-" : s.k.toFixed(3)} lines=${s.nLines} sharp=${s.sharp} side=${s.side}`);
       const h = headingDeg(s);
       if (h !== null) { r.heading = h; r.headingAt = Date.now(); } else if (Date.now() - (r.headingAt || 0) > 8000) r.heading = null;
-      if (r.assist && r.ready) tell(r.assist.onSlant(s.side !== "UNKNOWN" && Math.abs(s.k) < SLANT_SAY_K ? "STRAIGHT" : s.side, Date.now()));
+      // 12/30: 約10〜17度は "MID"。「まっすぐになりました」は約10度より小さいときだけ言う
+      const side = (s.side === "LEFT" || s.side === "RIGHT") && Math.abs(s.k) < SLANT_SAY_K ? "MID" : s.side;
+      if (r.assist && r.ready) {
+        const out = r.assist.onSlant(side, Date.now());
+        if (out.length) addLog("slantsay", `${side} ${r.assist.slant.n}`); // X では記録だけ(silent)
+        tell(out);
+      }
     } catch (e) {
       addLog("error", `斜め: ${e?.message}`);
     }
